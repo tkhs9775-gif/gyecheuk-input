@@ -229,31 +229,23 @@ public class MainActivity extends Activity {
                 requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_LOCATION_PERM);
             }
 
-            // 우리 화면(직원용·Pro 모두)에서 앱 안 카메라 미리보기(getUserMedia)를 요청할 때 허용한다
+            // 우리 화면(직원용·Pro 모두)에서 앱 안 카메라 미리보기·음성 입력 마이크(getUserMedia)를 요청할 때 허용한다
             @Override
             public void onPermissionRequest(final PermissionRequest request) {
                 String origin = request.getOrigin() != null ? request.getOrigin().toString() : null;
                 boolean ours = origin != null && (LIVE_URL.startsWith(origin) || origin.startsWith("file"));
-                boolean wantsVideo = false;
-                String[] resources = request.getResources();
-                if (resources != null) {
-                    for (String r : resources) {
-                        if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) {
-                            wantsVideo = true;
-                            break;
-                        }
-                    }
-                }
-                if (!ours || !wantsVideo) {
+                final String[] wanted = mediaResources(request);
+                if (!ours || wanted.length == 0) {
                     request.deny();
                     return;
                 }
-                if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                    runOnUiThread(() -> request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE}));
+                String[] missing = missingMediaPermissions(wanted);
+                if (missing.length == 0) {
+                    runOnUiThread(() -> request.grant(wanted));
                     return;
                 }
                 pendingMediaRequest = request;
-                requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_MEDIA_CAMERA_PERM);
+                requestPermissions(missing, REQ_MEDIA_CAMERA_PERM);
             }
 
             @Override
@@ -516,8 +508,10 @@ public class MainActivity extends Activity {
         if (requestCode == REQ_MEDIA_CAMERA_PERM && pendingMediaRequest != null) {
             PermissionRequest req = pendingMediaRequest;
             pendingMediaRequest = null;
-            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                req.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+            // 방금 물은 권한이 다 켜졌을 때만 내준다(카메라·마이크 중 화면이 요청한 것만)
+            String[] wanted = mediaResources(req);
+            if (wanted.length > 0 && missingMediaPermissions(wanted).length == 0) {
+                req.grant(wanted);
             } else {
                 req.deny();
             }
@@ -731,11 +725,39 @@ public class MainActivity extends Activity {
         }
     }
 
+    // 웹 화면이 요청한 것 중 내주는 것만 고른다: 카메라 미리보기, 마이크(1.35 도면 음성 입력)
+    private static String[] mediaResources(PermissionRequest request) {
+        ArrayList<String> out = new ArrayList<>();
+        String[] resources = request.getResources();
+        if (resources != null) {
+            for (String r : resources) {
+                if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r) || PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) out.add(r);
+            }
+        }
+        return out.toArray(new String[0]);
+    }
+
+    // 그 요청에 필요한데 아직 꺼져 있는 안드로이드 권한
+    private String[] missingMediaPermissions(String[] resources) {
+        ArrayList<String> out = new ArrayList<>();
+        for (String r : resources) {
+            String p = PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r) ? Manifest.permission.RECORD_AUDIO : Manifest.permission.CAMERA;
+            if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED && !out.contains(p)) out.add(p);
+        }
+        return out.toArray(new String[0]);
+    }
+
     // 웹 화면이 이 APK의 판 번호를 알 수 있게 한다(새 APK가 나오면 화면에서 안내). 1.27 이전 APK에는 이 기능이 없다
     public class AppBridge {
         @JavascriptInterface
         public int version() {
             return BuildConfig.VERSION_CODE;
+        }
+
+        // 1.35: 이 앱에는 마이크 권한이 들어 있다. 웹 화면(voice.js)은 이 함수가 있을 때만 음성 입력 버튼을 보인다
+        @JavascriptInterface
+        public boolean hasMic() {
+            return true;
         }
 
         // 같은 판 번호 안의 빌드 번호(web/config.js LATEST_APK_BUILD 와 같이 올린다). 1: 첫 1.34, 2: 알림 두 줄 전환

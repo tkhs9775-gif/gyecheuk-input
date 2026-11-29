@@ -3765,6 +3765,7 @@ function initDrawingModule() {
 
   $('btnPinMode').addEventListener('click', () => setPinMode(!drawingState.pinMode));
   $('btnPenMode').addEventListener('click', () => setPenMode(!drawingState.penMode));
+  if (typeof initVoice === 'function') initVoice();   // 음성 입력(voice.js). 그 파일을 못 받았으면 마이크 버튼은 숨은 채로 둔다
   $('btnClearInk').addEventListener('click', () => {
     if (!confirm('이 쪽에 그린 자유 펜 필기를 지울까요? (동그라미 메모는 유지됩니다)')) return;
     drawingState.notes.strokes[String(drawingState.pageNum)] = [];

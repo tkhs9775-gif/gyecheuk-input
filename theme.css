@@ -110,6 +110,8 @@ html[data-theme="dark"] .circle-pin-fab { background: var(--raised); border-colo
 html[data-theme="dark"] .circle-pin-fab[aria-pressed="true"] { background: #D32F2F; border-color: #FFD2D2; }   /* 흰 글자 5:1 */
 html[data-theme="dark"] .pdf-tool-fab { background: var(--raised); border-color: rgba(255, 255, 255, .22); box-shadow: none; }
 html[data-theme="dark"] .pdf-tool-fab[aria-pressed="true"] { background: var(--accent-fill); border-color: rgba(255, 255, 255, .75); }
+/* 음성 입력 창의 마이크 동그라미: 흰 그림을 얹으므로 단색 파랑(accent-fill) */
+html[data-theme="dark"] .voice-meter { background: var(--accent-fill); }
 /* 동그라미 메모 상자 */
 html[data-theme="dark"] .pin-memo-box { background: var(--raised); box-shadow: 0 12px 34px rgba(0, 0, 0, .6); }
 html[data-theme="dark"] .pin-memo-display { background: var(--field); }

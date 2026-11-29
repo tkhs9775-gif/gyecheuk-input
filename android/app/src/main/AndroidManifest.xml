@@ -10,6 +10,10 @@
     <!-- 1.34: 앱을 켤 때 가까운 현장 묻기(직원용·Pro 모두). 동(洞) 단위라 대략 위치로도 된다 -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- 1.35: 도면 음성 입력(웹 화면의 마이크 녹음). 마이크 버튼을 누르고 말하는 동안만 쓴다 -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 

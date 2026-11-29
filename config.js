@@ -2,6 +2,7 @@
 const PUSH_URL = 'https://gyecheuk-push.gyecheuk-push.workers.dev';
 // 접속 코드가 없으면 아무 데이터도 읽거나 쓸 수 없으므로 이 주소는 공개돼도 됩니다.
 // 직원 폰에 깔린 앱(APK)이 이 판 번호보다 낮으면 정보 탭에 새 앱 설치 안내를 띄운다. 새 APK를 배포할 때 android/app/build.gradle의 versionCode와 같이 올린다
+// (2026-11-29) 1.35 = 도면 음성 입력용 마이크 권한. 사용자가 자기 폰에서 확인한 뒤 35 로 올린다 — 그때까지 직원 폰에는 설치 안내도 🎤 버튼도 뜨지 않는다
 const LATEST_APK = 34;
 // 같은 판 번호 안에서 APK 를 다시 만들었을 때 올리는 빌드 번호(안드로이드 MainActivity AppBridge.build() 와 같이 올린다). 번호 없는 옛 1.34 앱에는 정보 탭에 새 앱 안내가 뜬다
 // 1: 첫 1.34(사선 빛 알림)  2: 알림을 두 줄 번갈아 전환으로 교체

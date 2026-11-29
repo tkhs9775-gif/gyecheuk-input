@@ -9,9 +9,9 @@
 <link rel="icon" href="data:,">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="manifest" href="manifest.json">
-<link rel="stylesheet" href="style.css?v=128">
-<link rel="stylesheet" href="theme.css?v=128">
-<link rel="stylesheet" href="brand.css?v=128">
+<link rel="stylesheet" href="style.css?v=129">
+<link rel="stylesheet" href="theme.css?v=129">
+<link rel="stylesheet" href="brand.css?v=129">
 <script>
 // 블랙 테마는 화면이 그려지기 전에 정해야 흰 화면이 번쩍이지 않는다: Pro 앱이거나 정보 탭에서 고른 값(theme)이 dark 면 <html data-theme="dark"> (theme.css 가 그 아래에서만 색을 바꾼다)
 (function () {
@@ -487,6 +487,31 @@
   </form>
 </dialog>
 
+<!-- 도면 뷰어: 음성 입력(voice.js). 듣는 중 → 알아듣는 중 → 확인 카드. 값은 [넣기]를 눌러야 동그라미에 들어간다 -->
+<dialog id="voiceDialog" aria-labelledby="voiceTitle">
+  <div class="dlg voice-dlg">
+    <h2 id="voiceTitle" class="dlg-title">음성 입력</h2>
+    <div id="voiceMeter" class="voice-meter" aria-hidden="true">
+      <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"/></svg>
+    </div>
+    <p id="voiceState" class="voice-state" role="status" aria-live="polite"></p>
+    <div id="voiceResult" class="voice-result hidden">
+      <strong id="voiceTarget" class="voice-target"></strong>
+      <span id="voiceValue" class="voice-value"></span>
+      <small id="voicePrev" class="voice-prev"></small>
+      <p id="voiceWarn" class="voice-warn hidden"></p>
+    </div>
+    <p id="voiceHeard" class="voice-heard hidden"></p>
+    <p id="voiceHint" class="voice-hint hidden"></p>
+    <div class="row">
+      <button id="voiceCancel" type="button" class="btn outline">닫기</button>
+      <button id="voiceRetry" type="button" class="btn outline hidden">다시 말하기</button>
+      <button id="voiceStop" type="button" class="btn primary grow hidden">말 끝</button>
+      <button id="voiceApply" type="button" class="btn primary grow hidden">넣기</button>
+    </div>
+  </div>
+</dialog>
+
 <!-- 도면 탭: 도면 이름을 길게 누르면 열린다(drawing.js askDrawingName). .pdf 는 자동으로 붙고 저장본·계측기별 도면도 서버가 같이 바꾼다 -->
 <dialog id="renameDialog" aria-labelledby="renameTitle">
   <form method="dialog" class="dlg">
@@ -668,6 +693,11 @@
       <div id="pinLegend" class="pin-legend" role="group" aria-label="계측기 범례"></div>
     </div>
     <button id="btnPenMode" type="button" class="pdf-tool-fab" aria-pressed="false">✏️ 자유 필기</button>
+    <!-- 음성 입력(voice.js): 누르고 "W1 3.38"처럼 말하면 확인 창이 뜬다. 마이크를 쓸 수 있는 곳에서만 보인다(앱은 1.35부터) -->
+    <button id="btnVoice" type="button" class="pdf-tool-fab voice-fab hidden" aria-haspopup="dialog">
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"/></svg>
+      <span>음성<span class="voice-fab-wide"> 입력</span></span>
+    </button>
     <button id="btnClearInk" type="button" class="pdf-tool-fab hidden">🧹 필기 지움</button>
   </div>
 
@@ -696,6 +726,9 @@
     </div>
     <div class="row" style="margin-top: 8px;">
       <input id="pinMemoKeyboard" type="text" maxlength="200" placeholder="키보드로 직접 수정할 수도 있습니다" aria-label="메모 (키보드 입력)">
+      <button id="pinMemoVoice" type="button" class="btn outline small voice-btn hidden" aria-label="음성으로 값 입력" aria-haspopup="dialog">
+        <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"/></svg>
+      </button>
       <button id="pinMemoOpenPad" type="button" class="btn primary small">✍️ 펜 필기(OCR)</button>
     </div>
     <!-- 값 오타 제안(쉼표·한글 자판·값 두 개·전회 10배): drawing.js renderPinFix. 값은 [바꾸기]를 눌러야만 바뀐다 -->
@@ -894,34 +927,35 @@
   </a>
 </nav>
 
-<script src="config.js?v=128"></script>
-<script src="rust-core.js?v=128"></script>
-<script src="errlog.js?v=128"></script>
-<script src="weather.js?v=128"></script>
-<script src="entries.js?v=128"></script>
-<script src="push.js?v=128"></script>
-<script src="outbox.js?v=128"></script>
-<script src="phonecopy.js?v=128"></script>
-<script src="pinhistory.js?v=128"></script>
-<script src="perf.js?v=128"></script>
-<script src="search.js?v=128"></script>
-<script src="busy.js?v=128"></script>
-<script src="sitesort.js?v=128"></script>
-<script src="drawing.js?v=128"></script>
-<script src="cad-engine.js?v=128"></script>
-<script src="cad.js?v=128"></script>
-<script src="cadfiles.js?v=128"></script>
-<script src="gps.js?v=128"></script>
-<script src="gallery.js?v=128"></script>
-<script src="camera.js?v=128"></script>
-<script src="app.js?v=128"></script>
-<script src="ocr-kit.js?v=128"></script>
-<script src="schedule-parse.js?v=128"></script>
-<script src="schedule.js?v=128"></script>
-<script src="card-enhance.js?v=128"></script>
-<script src="card-crop.js?v=128"></script>
-<script src="card-detect.js?v=128"></script>
-<script src="card-live.js?v=128"></script>
-<script src="contacts.js?v=128"></script>
+<script src="config.js?v=129"></script>
+<script src="rust-core.js?v=129"></script>
+<script src="errlog.js?v=129"></script>
+<script src="weather.js?v=129"></script>
+<script src="entries.js?v=129"></script>
+<script src="push.js?v=129"></script>
+<script src="outbox.js?v=129"></script>
+<script src="phonecopy.js?v=129"></script>
+<script src="pinhistory.js?v=129"></script>
+<script src="perf.js?v=129"></script>
+<script src="search.js?v=129"></script>
+<script src="busy.js?v=129"></script>
+<script src="sitesort.js?v=129"></script>
+<script src="drawing.js?v=129"></script>
+<script src="voice.js?v=129"></script>
+<script src="cad-engine.js?v=129"></script>
+<script src="cad.js?v=129"></script>
+<script src="cadfiles.js?v=129"></script>
+<script src="gps.js?v=129"></script>
+<script src="gallery.js?v=129"></script>
+<script src="camera.js?v=129"></script>
+<script src="app.js?v=129"></script>
+<script src="ocr-kit.js?v=129"></script>
+<script src="schedule-parse.js?v=129"></script>
+<script src="schedule.js?v=129"></script>
+<script src="card-enhance.js?v=129"></script>
+<script src="card-crop.js?v=129"></script>
+<script src="card-detect.js?v=129"></script>
+<script src="card-live.js?v=129"></script>
+<script src="contacts.js?v=129"></script>
 </body>
 </html>

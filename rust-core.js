@@ -584,6 +584,16 @@
     const r = textCall(1, [str(text), str(prev)]);
     return r && r.length ? { why: r[0], fixes: r.slice(1) } : null;
   }
+  // 2026-11-29: 음성으로 말한 계측값 풀이(Rust voice.rs). said = 받아쓴 글, activeType = 열린 동그라미(없으면 고른 범례)의 종류,
+  // hasActive = 메모 상자가 열려 있다, pins = 이 쪽 동그라미 [[종류, 번호], ...].
+  // { status: ok|no_speech|unclear|no_target|not_found|many, index(pins 순번, 열린 동그라미면 null), kind, num, extra, values }. JS 대체 없음: wasm 이 없으면 null
+  function rustVoiceParse(said, activeType, hasActive, pins) {
+    const flat = (Array.isArray(pins) ? pins : []).flatMap((p) => [str(p?.[0]), str(p?.[1])]);
+    const r = textCall(7, [str(said), str(activeType), hasActive ? '1' : '0', ...flat]);
+    if (!r || r.length < 5) return null;
+    const [status, index, kind, num, extra, ...values] = r;
+    return { status, index: index === '' ? null : Number(index), kind, num, extra, values };
+  }
   // 2026-11-19 작업 1: 도면 메모 저장 전 동그라미 합치기(Rust merge.rs wasm_merge_notes). 합친 동그라미 배열, wasm 이 없거나 실패하면 null
   function rustMergeNotesPins(minePins, theirPins, today) {
     if (!hasFn('wasm_merge_notes')) return null;
@@ -664,6 +674,7 @@
     deviceIdOk: rustDeviceIdOk,
     siteConfirm: rustSiteConfirm,
     valueFix: rustValueFix,
+    voiceParse: rustVoiceParse,
     drawingNoticeDue: rustDrawingNoticeDue,
     pinValueCells: rustPinValueCells,
     pinValuesOnDrawing: rustPinValuesOnDrawing,

@@ -287,6 +287,11 @@ pub fn text_call(op: u32, args: &[String]) -> Option<Vec<String>> {
         (4, [used]) => Some(ai_quota(used)),
         (5, [task, stop, out, meta]) => ai_finish(task, stop, out, &json::parse(meta)?),
         (6, [status, etype, ecode, message]) => Some(ai_error(status, etype, ecode, message)),
+        // 음성으로 말한 계측값 풀이(voice.rs): [받아쓴 글, 지금 종류, 열린 동그라미 있음 '1', (종류, 번호)…]
+        (7, [said, active_type, has_active, pins @ ..]) if pins.len().is_multiple_of(2) => {
+            let pins: Vec<(String, String)> = pins.chunks_exact(2).map(|p| (p[0].clone(), p[1].clone())).collect();
+            Some(crate::voice::parse(said, active_type, has_active == "1", &pins).to_strings())
+        }
         _ => None,
     }
 }
