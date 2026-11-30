@@ -35,10 +35,16 @@ public final class RustCore {
     // 알림 하나의 목적지 JSON {kind,date,ts,site,fileId} (rust-core/src/pushopen.rs)
     public static native String pushOpenJson(String kind, String date, String ts, String site, String fileId);
 
-    // 회사차 도착 알림 판단(rust-core/src/car.rs). Pro 판의 운행 서비스(CarService)가 위치를 받을 때마다 부른다
-    // 입력 {"office":{lat,lng,radius},"state":{…},"fix":{lat,lng,acc,speed,t}} → {"ok","state","dist","eta","arrive","pos","end"}
+    // 회사차 도착 알림(rust-core/src/car.rs). 운행 서비스(CarService)는 아래 넷이 돌려준 대로만 움직인다
+    // 시작: {code,url,user,lat,lng,radius,now} → {"ok","office","state","gpsEveryMs","maxTripMs"} (접속 코드가 없거나 https 가 아니면 ok:false)
+    public static native String carStart(String input);
+
+    // 위치마다: {code,user,office,state,fix:{lat,lng,acc,speed,t}} → {"ok","state","dist","eta","end","note"(상시 알림 글),"send":{body,tries}|null}
     public static native String carStep(String input);
 
-    // {"gpsEveryMs","maxTripMs","defaultRadius"} — 서비스가 쓰는 숫자를 Rust 한 곳에만 둔다
-    public static native String carLimits();
+    // 끝: {code,user,why,now} → {"send":{body,tries}|null}
+    public static native String carFinish(String input);
+
+    // 서버 답(상태 번호·몇 번째·몇 번까지)을 보고: -1 = 운행을 끝낸다 · 0 = 그만 보낸다 · 양수 = 그 ms 만큼 쉬고 다시 보낸다
+    public static native long carAfterPost(int status, int attempt, int tries);
 }

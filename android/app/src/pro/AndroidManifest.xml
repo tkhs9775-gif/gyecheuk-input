@@ -3,15 +3,4 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <!-- 1.36 회사차 도착 알림: [운행 시작]을 누른 동안만 도는 위치 서비스(CarService). 이 서비스와 아래 권한은 Pro 판에만 있다 -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
-    <!-- 배터리 절약이 운행 서비스·사무실 알림을 재우지 않게, 사용자가 누르면 '제한 없음' 창을 띄운다 -->
-    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <application>
-        <service
-            android:name=".CarService"
-            android:exported="false"
-            android:foregroundServiceType="location" />
-    </application>
 </manifest>

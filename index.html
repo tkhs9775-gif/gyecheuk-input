@@ -906,17 +906,17 @@
       <button id="pushTest" type="button" class="btn tonal grow">🔔 이 기기로 알림 시험</button>
     </div>
   </div>
-  <!-- 회사차 도착 알림(Pro 앱만, car.js): 운전자는 [운행 시작], 사무실에 둔 기기는 알림 받기를 켜고 [사무실 화면] -->
+  <!-- 회사차 도착 알림(car.js): 운전자는 직원용·Pro 앱에서 [운행 시작]. 사무실에 둔 기기(Pro 앱만)는 알림 받기를 켜고 [사무실 화면] -->
   <div id="carCard" class="card push-card car-card hidden">
     <div class="pc-row"><span class="pc-label">🚗 회사차 도착 알림</span><span id="carStatus" class="pc-status"></span></div>
-    <p id="carNeedApk" class="pc-hint hidden">새 Pro 앱(1.36)을 설치하면 쓸 수 있습니다. <a id="carApkLink" href="#">새 Pro 앱 내려받기</a></p>
+    <p id="carNeedApk" class="pc-hint hidden">새 앱(1.36)을 설치하면 쓸 수 있습니다. <a id="carApkLink" href="#">새 앱 내려받기</a></p>
     <div id="carBody">
       <p id="carHint" class="pc-hint"></p>
       <div class="row">
         <button id="carTrip" type="button" class="btn primary grow">🚗 운행 시작</button>
         <button id="carOffice" type="button" class="btn outline">사무실 화면</button>
       </div>
-      <label class="keep">
+      <label id="carJoinRow" class="keep">
         <input id="carJoin" type="checkbox">
         <span>이 기기로 도착 알림 받기<small>사무실에 두는 태블릿·폰에서만 켭니다</small></span>
       </label>

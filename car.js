@@ -1,28 +1,16 @@
-// 회사차 도착 알림 (2026-11-30, 화면 버전 1.31 · Pro 앱 1.36 부터). Pro 앱에서만 보인다.
+// 회사차 도착 알림 (2026-11-30, 화면 버전 1.31 · 앱 1.36 부터). 운전자 쪽은 직원용·Pro 앱 모두, 사무실 쪽은 Pro 앱에서만 보인다.
 // 운전자: 정보 탭 [운행 시작] → 앱의 운행 서비스(CarService)가 위치를 읽고, 회사 반경에 들어오면 사무실 기기에 알린다.
-//         언제 알릴지·언제 끝낼지는 Rust(android/rust-core/src/car.rs)가 정한다. 이 화면은 시작·종료와 상태 표시만 한다.
-// 사무실: 정보 탭에서 '이 기기로 도착 알림 받기'를 켜고 [사무실 화면]을 띄워 둔다 — 지도·남은 거리·도착 기록·연결 끊김.
+//         언제 알릴지·언제 끝낼지, 화면에 적을 상태 글·색·거리 글까지 Rust(android/rust-core/src/car.rs)가 정한다. 여기는 그리기와 앱·서버 오가기만 한다.
+// 사무실(Pro): 정보 탭에서 '이 기기로 도착 알림 받기'를 켜고 [사무실 화면]을 띄워 둔다 — 지도·남은 거리·도착 기록·연결 끊김.
 // 서버(중계 서버 /car, /car/office)에는 도착 기록과 회사 위치만 있다. 이동 중 위치는 서버도 이 화면도 저장하지 않는다.
 
 const CAR_TICK_MS = 3000;               // 운행 상태·마지막 푸시를 다시 읽는 간격
 const CAR_SERVER_MS = 60 * 1000;        // 사무실 화면이 서버에서 기록·설정을 다시 받는 간격
 const CAR_RETRY_MS = 10 * 1000;         // 서버에 못 닿았을 때 다시 해 보는 간격
-const CAR_STALE_MS = 2 * 60 * 1000;     // 이만큼 새 위치가 없으면 '신호 없음'으로 본다
 const CAR_NOTE_MS = 15 * 1000;          // 카드의 안내 한 줄이 남아 있는 시간
-const CAR_END_SHOW_MS = 10 * 60 * 1000; // 운행이 끝난 까닭을 카드에 보여 주는 시간
-const CAR_HOME_M = 150;                 // 이 안이면 '도착'으로 적는다(car.rs HOME_M 과 같다)
 const CAR_PLACE_MAX_ACC_M = 200;        // 회사 위치를 정할 때 이보다 부정확하면 다시 하게 한다
 const CAR_LOG_ROWS = 20;
 const CAR_SCREEN_KEY = 'car:screen';    // 사무실 화면을 띄워 둔 기기는 앱을 다시 열어도 그 화면으로 연다
-const CAR_END_TEXT = {
-  manual: '운행을 끝냈습니다',
-  arrived: '회사에 도착해 운행이 끝났습니다',
-  timeout: '12시간이 지나 운행이 끝났습니다',
-  denied: '접속 코드가 바뀌어 운행이 멈췄습니다. 앱을 다시 열어 주세요',
-  no_location: '위치를 읽을 수 없어 시작하지 못했습니다. 휴대폰 위치(GPS)를 켜 주세요',
-  error: '운행을 시작하지 못했습니다. 앱을 다시 열고 눌러 주세요',
-  killed: '휴대폰이 앱을 꺼서 운행이 멈췄습니다. [배터리 절약에서 이 앱 빼기]를 눌러 주세요',
-};
 
 const carState = {
   office: null,       // { lat, lng, radius, devices } — 서버에서 받은 회사 위치
@@ -40,9 +28,13 @@ const carState = {
   arriveTs: 0,
 };
 
-// Pro 앱 1.36 부터 있는 다리. 없으면(직원용 앱·브라우저·옛 Pro 앱) 이 기능은 꺼져 있다
-const carBridge = () => (typeof window !== 'undefined' && window.AndroidPro && typeof window.AndroidPro.carStart === 'function' ? window.AndroidPro : null);
-const carKm = (m) => (Math.round(m) >= 1000 ? `${(m / 1000).toFixed(1)}km` : `${Math.round(m)}m`);
+// 운전자 다리: 앱 1.36 부터(직원용·Pro 모두). 없으면(브라우저·옛 앱) 운행을 시작할 수 없다
+const carBridge = () => (typeof window !== 'undefined' && window.AndroidApp && typeof window.AndroidApp.carStart === 'function' ? window.AndroidApp : null);
+// 사무실 다리: Pro 앱 1.36 부터. 없으면(직원용 앱) 알림 받기·사무실 화면이 없다
+const carOfficeBridge = () => (typeof window !== 'undefined' && window.AndroidPro && typeof window.AndroidPro.carLast === 'function' ? window.AndroidPro : null);
+// Rust 창구(car.rs text_call): 11 운전자 카드 글 · 12 사무실 화면 큰 글 · 13 거리 글 · 14 끝난 까닭 글. wasm 이 아직 없으면 null → 다음 점검(3초) 때 다시 그린다
+const carRust = (op, args) => (typeof RustCore !== 'undefined' && RustCore.carCall ? RustCore.carCall(op, args) : null);
+const carKm = (m) => carRust(13, [m])?.[0] ?? '';
 function carParse(text) {
   try { return JSON.parse(text || 'null'); } catch { return null; }
 }
@@ -52,24 +44,12 @@ function carClock(t) {
   return `${d.getMonth() + 1}/${d.getDate()} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
 }
 
-// ---------- 순수 함수: 화면에 적을 글 ----------
+// ---------- 화면에 적을 글 (Rust 가 정한다) ----------
 
-// 운전자 카드의 상태 [글, 색]. t = 앱이 적어 둔 운행 상태
-function carTripText(t, now) {
-  if (!t.running) return [t.why && CAR_END_TEXT[t.why] && now - t.at < CAR_END_SHOW_MS ? '운행 끝' : '운행 전', ''];
-  if (t.dist < 0) return ['운행 중 · 위치 찾는 중', 'warn'];
-  if (now - t.at > CAR_STALE_MS) return ['운행 중 · 위치를 못 받는 중', 'warn'];
-  return [`운행 중 · 회사까지 ${carKm(t.dist)}`, 'ok'];
-}
-
-// 사무실 화면의 큰 글 [글, 색]. p = 마지막으로 받은 회사차 푸시
-function carNowText(p, now) {
-  if (!p) return ['운행 중인 차가 없습니다', ''];
-  if (p.kind === 'carend') return [`${p.who} · 운행 종료 (${carClock(p.ts)})`, ''];
-  if (now - p.ts > CAR_STALE_MS) return [`${p.who} · ${Math.round((now - p.ts) / 60000)}분 전 위치 · 새 신호 없음`, 'warn'];
-  if (!(p.dist > CAR_HOME_M)) return [`${p.who} · 도착`, 'ok'];
-  return [`${p.who} · 회사까지 ${carKm(p.dist)} · 약 ${p.eta}분`, p.kind === 'car' ? 'alert' : 'ok'];
-}
+// 운전자 카드 [상태 글, 색, 끝난 까닭 글]. t = 앱이 적어 둔 운행 상태
+const carTripText = (t, now) => carRust(11, [t.running ? '1' : '0', t.dist, t.at, t.why, now]) || ['', '', ''];
+// 사무실 화면의 큰 글 [글, 색]. p = 마지막으로 받은 회사차 푸시(없으면 null). 시각 글자는 이 기기의 시간대로 여기서 만든다
+const carNowText = (p, now) => carRust(12, p ? [p.kind, p.who, p.dist, p.eta, p.ts, now, carClock(p.ts)] : ['', '', NaN, 0, 0, now, '']) || ['', ''];
 
 // ---------- 앱·서버에서 읽기 ----------
 
@@ -79,7 +59,7 @@ function carTrip() {
 
 // 사무실 기기가 마지막으로 받은 푸시(앱이 적어 둔 것, 값이 모두 글자다)
 function carLastPush() {
-  const o = carParse(carBridge()?.carLast());
+  const o = carParse(carOfficeBridge()?.carLast());
   if (!o || !o.kind) return null;
   return { kind: o.kind, who: o.who || '회사차', lat: Number(o.lat), lng: Number(o.lng), dist: Number(o.dist), eta: Number(o.eta) || 0, ts: Number(o.ts) || 0 };
 }
@@ -113,24 +93,26 @@ function carNote(text) {
 function renderCarCard() {
   const card = $('carCard');
   if (!card) return;
-  const pro = typeof isProApp === 'function' && isProApp();
-  show(card, pro);
-  if (!pro) return;
+  const inApp = !!window.AndroidGallery;   // 브라우저·PC 에서는 운행을 시작할 수 없어 카드를 숨긴다
+  show(card, inApp);
+  if (!inApp) return;
   const bridge = carBridge();
   show($('carNeedApk'), !bridge);
   show($('carBody'), !!bridge);
   if (!bridge) {
     $('carStatus').textContent = '새 앱 필요';
-    $('carApkLink').href = APK_URLS.pro;
+    $('carApkLink').href = isProApp() ? APK_URLS.pro : APK_URLS.staff;
     return;
   }
+  const office = !!carOfficeBridge();   // 알림 받기·사무실 화면은 Pro 앱에서만
+  show($('carOffice'), office);
+  show($('carJoinRow'), office);
   const now = Date.now();
   const t = carTrip();
-  const [text, tone] = carTripText(t, now);
+  const [text, tone, ended] = carTripText(t, now);
   $('carStatus').textContent = text;
   $('carStatus').dataset.tone = tone;
   $('carTrip').textContent = t.running ? '운행 종료' : '🚗 운행 시작';
-  const ended = !t.running && now - t.at < CAR_END_SHOW_MS ? CAR_END_TEXT[t.why] : '';
   const note = now - carState.noteAt < CAR_NOTE_MS ? carState.note : '';
   $('carHint').textContent = note || ended || (t.running
     ? '화면을 꺼도, 다른 앱을 봐도 됩니다. 회사에 도착하면 저절로 끝납니다.'
@@ -157,8 +139,8 @@ async function carToggleTrip() {
     } else {
       const started = bridge.carStart(state.code, PUSH_URL, store.get('user') || '', r.office.lat, r.office.lng, r.office.radius);
       if (started === 'ok') flash('🚗 운행 시작 · 회사 근처에 오면 사무실에 알립니다');
-      else if (started === 'need_location') carNote('위치 권한을 "정확한 위치"로 허용한 뒤 [운행 시작]을 다시 눌러 주세요. 창이 안 뜨면 휴대폰 설정 > 앱 > 키움 Pro > 권한 > 위치에서 허용합니다.');
-      else carNote(CAR_END_TEXT.error);
+      else if (started === 'need_location') carNote('위치 권한을 "정확한 위치"로 허용한 뒤 [운행 시작]을 다시 눌러 주세요. 창이 안 뜨면 휴대폰 설정 > 앱 > ' + (isProApp() ? '키움 Pro' : '키움이엔씨') + ' > 권한 > 위치에서 허용합니다.');
+      else carNote(carRust(14, ['error'])?.[0] || '');
     }
   } finally {
     carState.busy = false;
@@ -242,7 +224,7 @@ function renderCarScreen() {
 }
 
 async function carOpenOffice() {
-  const bridge = carBridge();
+  const bridge = carOfficeBridge();
   if (!bridge || carState.open) return;
   carState.open = true;
   show($('carScreen'), true);
@@ -269,7 +251,7 @@ function carCloseNow() {
   if (!carState.open) return;
   carState.open = false;
   show($('carScreen'), false);
-  carBridge()?.keepScreenOn(false);
+  carOfficeBridge()?.keepScreenOn(false);
   store.set(CAR_SCREEN_KEY, '');
   renderCarCard();
 }
@@ -316,7 +298,8 @@ function carTick() {
     carState.auto = true;
     if (store.get(CAR_SCREEN_KEY) === '1') carOpenOffice();
   }
-  const due = Date.now() - carState.serverAt > CAR_SERVER_MS;
+  // 직원용 앱은 [운행 시작]을 누를 때만 서버에 묻는다(알림 받기 표시가 없어 미리 받을 것이 없다)
+  const due = !!carOfficeBridge() && Date.now() - carState.serverAt > CAR_SERVER_MS;
   if (carState.open) {
     renderCarScreen();
     if (due) carServer({ op: 'get' }).then(renderCarScreen);
@@ -339,7 +322,8 @@ function initCar() {
   window.addEventListener('hashchange', () => setTimeout(renderCarCard, 0));
   setInterval(carTick, CAR_TICK_MS);
   renderCarCard();
+  // 글은 Rust(wasm)가 만든다. 아직 못 받았으면 받는 대로 다시 그린다
+  if (typeof RustCore !== 'undefined' && RustCore.ensure) Promise.resolve(RustCore.ensure()).then(renderCarCard, () => {});
 }
 
-if (typeof module !== 'undefined') module.exports = { carTripText, carNowText, carKm, carClock, CAR_END_TEXT };
-else initCar();
+initCar();

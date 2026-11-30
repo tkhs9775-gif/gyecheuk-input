@@ -9,7 +9,7 @@ pub mod ai;
 pub mod json;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pushopen;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "ai"))]
 pub mod car;
 pub mod merge;
 pub mod history;
@@ -815,7 +815,7 @@ mod jni_bridge {
         env.new_string(out).expect("Failed to create JNI string").into_raw()
     }
 
-    // 회사차 도착 알림 판단(car.rs). Pro 앱의 운행 서비스(CarService)가 위치를 받을 때마다 부른다
+    // 회사차 도착 알림(car.rs). 운행 서비스(CarService)는 아래 넷이 돌려준 대로만 움직인다: 시작 · 위치마다 · 끝 · 서버 답을 본 뒤
     #[no_mangle]
     pub extern "system" fn Java_com_kiwoomenc_gyecheuk_RustCore_carStep<'local>(
         mut env: JNIEnv<'local>,
@@ -827,11 +827,34 @@ mod jni_bridge {
     }
 
     #[no_mangle]
-    pub extern "system" fn Java_com_kiwoomenc_gyecheuk_RustCore_carLimits<'local>(
-        env: JNIEnv<'local>,
+    pub extern "system" fn Java_com_kiwoomenc_gyecheuk_RustCore_carStart<'local>(
+        mut env: JNIEnv<'local>,
         _class: JClass<'local>,
+        input: JString<'local>,
     ) -> jstring {
-        env.new_string(crate::car::car_limits_json()).expect("Failed to create JNI string").into_raw()
+        let raw: String = env.get_string(&input).map(|s| s.into()).unwrap_or_default();
+        env.new_string(crate::car::car_start_json(&raw)).expect("Failed to create JNI string").into_raw()
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_kiwoomenc_gyecheuk_RustCore_carFinish<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        input: JString<'local>,
+    ) -> jstring {
+        let raw: String = env.get_string(&input).map(|s| s.into()).unwrap_or_default();
+        env.new_string(crate::car::car_finish_json(&raw)).expect("Failed to create JNI string").into_raw()
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_kiwoomenc_gyecheuk_RustCore_carAfterPost<'local>(
+        _env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        status: jint,
+        attempt: jint,
+        tries: jint,
+    ) -> jlong {
+        crate::car::car_after_post(status, attempt, tries)
     }
 
     #[no_mangle]

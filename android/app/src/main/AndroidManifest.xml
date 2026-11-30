@@ -14,6 +14,11 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- 1.36 회사차 도착 알림: [운행 시작]을 누른 동안만 도는 위치 서비스(CarService). 운전자는 직원용·Pro 어느 앱이든 쓴다(사무실 화면만 Pro) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <!-- 배터리 절약이 운행 서비스·사무실 알림을 재우지 않게, 사용자가 누르면 '제한 없음' 창을 띄운다 -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
@@ -43,6 +48,11 @@
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
         </service>
+
+        <service
+            android:name=".CarService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
 
         <provider
             android:name=".PhotoFileProvider"

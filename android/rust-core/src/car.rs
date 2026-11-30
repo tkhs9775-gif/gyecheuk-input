@@ -1,5 +1,7 @@
-//! 회사차 도착 알림 판단 (2026-11-30, Pro 앱 전용).
-//! Pro 앱의 운행 서비스(CarService)가 위치를 받을 때마다 `car_step_json` 을 부르고, 돌아온 대로만 움직인다.
+//! 회사차 도착 알림 — 판단은 전부 이 파일이 한다 (2026-11-30). 자바·JS 는 입출력만 한다.
+//!   폰(JNI · 직원용·Pro 앱의 CarService: 위치 읽기·알림 띄우기·보내기): `car_start_json` · `car_step_json` · `car_finish_json` · `car_after_post`
+//!   중계 서버(wasm text_call 8~10 · worker/src/car.js: KV·FCM): 사무실 기기·회사 위치 / 도착·위치·운행 끝 / 보낸 뒤 정리
+//!   화면(wasm text_call 11~14 · web/car.js: 그리기): 운전자 카드 글 / 사무실 화면 큰 글 / 거리 글 / 끝난 까닭 글
 //!
 //! 규칙
 //! 1. 도착 알림(arrive): 회사 반경 밖에 있다가 안으로 들어올 때 한 번. 회사에서 출발할 때(반경 안에서 시작)는 울리지 않는다.
@@ -11,9 +13,6 @@
 //! 4. 정확도가 300m 보다 나쁜 위치는 버린다(기지국 위치로 경계를 넘은 것처럼 보이는 일 방지). 150m 머묾 판정은 100m 이내 위치만 쓴다.
 //!
 //! 시각은 모두 폰 시계의 밀리초다. 위치·시각 값은 이 함수 밖으로 저장하지 않는다(상태는 서비스가 메모리에 들고 있다).
-
-use serde::Deserialize;
-use serde_json::json;
 
 pub const DEFAULT_RADIUS_M: f64 = 1500.0;
 const MIN_RADIUS_M: f64 = 300.0;
@@ -29,6 +28,7 @@ pub const MAX_TRIP_MS: i64 = 12 * 60 * 60 * 1000;
 const MAX_ACC_M: f64 = 300.0;
 const HOME_ACC_M: f64 = 100.0;
 pub const GPS_EVERY_MS: i64 = 5 * 1000;
+const NOTE_EVERY_MS: i64 = 15 * 1000;   // 상시 알림의 '회사까지 ○km' 글자를 고치는 간격
 
 const EARTH_M: f64 = 6_371_000.0;
 const ROAD_FACTOR: f64 = 1.3;      // 직선 거리 → 길 거리 어림
@@ -37,16 +37,17 @@ const SPEED_MIN: f64 = 4.0;
 const SPEED_MAX: f64 = 25.0;
 const ETA_MAX_MIN: u32 = 99;
 
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(serde::Deserialize))]
 pub struct Office {
     pub lat: f64,
     pub lng: f64,
-    #[serde(default)]
+    #[cfg_attr(not(target_arch = "wasm32"), serde(default))]
     pub radius: f64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Default, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(serde::Deserialize), serde(default))]
 pub struct State {
     pub started: i64,     // 운행 시작 시각
     pub seen: bool,       // 쓸 만한 위치를 한 번이라도 받았다
@@ -56,15 +57,17 @@ pub struct State {
     pub inside: i64,      // 밖에서 반경 안으로 들어온 시각(0 = 아님, 반경 1.2배 밖으로 나가면 지운다)
     pub home: i64,        // 회사 150m 안에 들어와 머물기 시작한 시각(0 = 아님)
     pub pos: i64,         // 마지막으로 위치를 보낸 시각(0 = 없음)
+    pub noted: i64,       // 상시 알림 글을 마지막으로 고친 시각(0 = 없음)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(serde::Deserialize))]
 pub struct Fix {
     pub lat: f64,
     pub lng: f64,
-    #[serde(default)]
+    #[cfg_attr(not(target_arch = "wasm32"), serde(default))]
     pub acc: f64,
-    #[serde(default)]
+    #[cfg_attr(not(target_arch = "wasm32"), serde(default))]
     pub speed: f64,
     pub t: i64,
 }
@@ -76,6 +79,7 @@ pub struct Step {
     pub eta: u32,             // 도착까지 어림 분
     pub arrive: bool,
     pub pos: bool,
+    pub note: bool,           // 상시 알림의 거리 글을 고칠 때다
     pub end: &'static str,    // "" | "arrived" | "timeout"
 }
 
@@ -104,7 +108,7 @@ pub fn eta_min(dist_m: f64, speed_mps: f64) -> u32 {
 
 pub fn step(office: Office, state: State, fix: Fix) -> Step {
     let mut s = state;
-    let skip = |s: State, end: &'static str| Step { state: s, dist: -1.0, eta: 0, arrive: false, pos: false, end };
+    let skip = |s: State, end: &'static str| Step { state: s, dist: -1.0, eta: 0, arrive: false, pos: false, note: false, end };
     if fix.t - s.started >= MAX_TRIP_MS {
         return skip(s, "timeout");
     }
@@ -156,40 +160,449 @@ pub fn step(office: Office, state: State, fix: Fix) -> Step {
         end = "arrived";
     }
 
-    Step { state: s, dist, eta: eta_min(dist, fix.speed), arrive, pos, end }
+    let note = end.is_empty() && (s.noted == 0 || fix.t - s.noted >= NOTE_EVERY_MS);
+    if note {
+        s.noted = fix.t;
+    }
+    Step { state: s, dist, eta: eta_min(dist, fix.speed), arrive, pos, note, end }
 }
 
-#[derive(Deserialize)]
-struct StepInput {
-    office: Office,
-    #[serde(default)]
-    state: State,
-    fix: Fix,
+/// 거리 글자: 1000m 부터 km 소수 한 자리(반올림). 폰 알림·서버 알림 글·화면이 모두 이 함수 하나를 쓴다
+pub fn km_text(m: f64) -> String {
+    if !m.is_finite() {
+        return "?".into();
+    }
+    let whole = (m + 0.5).floor() as i64;
+    if whole >= 1000 {
+        let tenths = (m / 100.0 + 0.5).floor() as i64;   // 미터로 먼저 반올림하지 않는다(1049.5m 는 1.0km)
+        format!("{}.{}km", tenths / 10, tenths % 10)
+    } else {
+        format!("{whole}m")
+    }
 }
 
-/// 서비스가 부르는 창구. 입력이 깨졌으면 {"ok":false} — 서비스는 아무것도 보내지 않는다.
-pub fn car_step_json(input: &str) -> String {
-    let Ok(i) = serde_json::from_str::<StepInput>(input) else {
-        return json!({ "ok": false }).to_string();
-    };
-    let r = step(i.office, i.state, i.fix);
-    let s = r.state;
-    json!({
-        "ok": true,
-        "state": { "started": s.started, "seen": s.seen, "armed": s.armed, "away": s.away, "alert": s.alert, "inside": s.inside, "home": s.home, "pos": s.pos },
-        "dist": if r.dist < 0.0 { -1 } else { r.dist.round() as i64 },
-        "eta": r.eta,
-        "arrive": r.arrive,
-        "pos": r.pos,
-        "end": r.end,
-    })
-    .to_string()
-}
+// ---------- 폰(JNI): 운행 서비스가 부르는 창구. 자바는 위치 읽기·알림 띄우기·보내기만 한다 ----------
+#[cfg(not(target_arch = "wasm32"))]
+mod phone {
+    use super::*;
+    use serde::Deserialize;
+    use serde_json::{json, Value};
 
-/// 서비스가 쓰는 숫자(위치 읽는 간격, 가장 긴 운행 시간). 숫자를 자바에 따로 적지 않으려는 것.
-pub fn car_limits_json() -> String {
-    json!({ "gpsEveryMs": GPS_EVERY_MS, "maxTripMs": MAX_TRIP_MS, "defaultRadius": DEFAULT_RADIUS_M }).to_string()
+    const ARRIVE_TRIES: u32 = 3;   // 도착 알림은 답을 못 받으면 다시 보낸다(서버가 10분 안 중복을 걸러 준다)
+    const RETRY_MS: i64 = 4_000;
+
+    #[derive(Deserialize)]
+    struct StartInput {
+        #[serde(default)]
+        code: String,
+        #[serde(default)]
+        url: String,
+        lat: f64,
+        lng: f64,
+        #[serde(default)]
+        radius: f64,
+        now: i64,
+    }
+
+    /// 운행 시작. 접속 코드가 없거나 서버 주소가 https 가 아니면 {"ok":false} — 서비스는 시작하지 않는다.
+    /// 되면 서비스가 들고 있을 것(회사 위치·첫 상태)과 숫자(위치 읽는 간격·가장 긴 운행 시간)를 준다.
+    pub fn car_start_json(input: &str) -> String {
+        match serde_json::from_str::<StartInput>(input) {
+            Ok(i) if !i.code.is_empty() && i.url.starts_with("https://") => json!({
+                "ok": true,
+                "office": { "lat": i.lat, "lng": i.lng, "radius": i.radius },
+                "state": { "started": i.now },
+                "gpsEveryMs": GPS_EVERY_MS,
+                "maxTripMs": MAX_TRIP_MS,
+            })
+            .to_string(),
+            _ => json!({ "ok": false }).to_string(),
+        }
+    }
+
+    // 서버 /car 로 보낼 글
+    fn body(code: &str, user: &str, event: &str, t: i64, place: Option<(f64, f64, i64, u32)>) -> String {
+        let mut o = json!({ "code": code, "event": event, "user": user, "t": t });
+        if let Some((lat, lng, dist, eta)) = place {
+            o["lat"] = json!(lat);
+            o["lng"] = json!(lng);
+            o["dist"] = json!(dist);
+            o["eta"] = json!(eta);
+        }
+        o.to_string()
+    }
+
+    #[derive(Deserialize)]
+    struct StepInput {
+        #[serde(default)]
+        code: String,
+        #[serde(default)]
+        user: String,
+        office: Office,
+        #[serde(default)]
+        state: State,
+        fix: Fix,
+    }
+
+    /// 위치 하나마다 부른다. 입력이 깨졌으면 {"ok":false} — 서비스는 아무것도 하지 않는다.
+    /// send = 서버로 보낼 것({body, tries}) 또는 null · note = 상시 알림에 적을 글(고칠 때가 아니면 "") · end = 운행을 끝낼 까닭("" 이면 계속)
+    pub fn car_step_json(input: &str) -> String {
+        let Ok(i) = serde_json::from_str::<StepInput>(input) else {
+            return json!({ "ok": false }).to_string();
+        };
+        let r = step(i.office, i.state, i.fix);
+        let s = r.state;
+        let dist = if r.dist < 0.0 { -1 } else { r.dist.round() as i64 };
+        let event = if r.arrive { "arrive" } else if r.pos { "pos" } else { "" };
+        let send = if event.is_empty() {
+            Value::Null
+        } else {
+            json!({ "body": body(&i.code, &i.user, event, i.fix.t, Some((i.fix.lat, i.fix.lng, dist, r.eta))), "tries": if r.arrive { ARRIVE_TRIES } else { 1 } })
+        };
+        json!({
+            "ok": true,
+            "state": { "started": s.started, "seen": s.seen, "armed": s.armed, "away": s.away, "alert": s.alert, "inside": s.inside, "home": s.home, "pos": s.pos, "noted": s.noted },
+            "dist": dist,
+            "eta": r.eta,
+            "arrive": r.arrive,
+            "pos": r.pos,
+            "end": r.end,
+            "note": if r.note { format!("회사까지 {}", km_text(r.dist)) } else { String::new() },
+            "send": send,
+        })
+        .to_string()
+    }
+
+    #[derive(Deserialize)]
+    struct FinishInput {
+        #[serde(default)]
+        code: String,
+        #[serde(default)]
+        user: String,
+        #[serde(default)]
+        why: String,
+        now: i64,
+    }
+
+    /// 운행이 끝날 때 서버에 알릴 것. 서버가 접속 코드를 거절해서 끝난 것(denied)이면 보내지 않는다
+    /// — 틀린 코드를 되풀이하면 이 폰의 다른 기능까지 10분 잠긴다.
+    pub fn car_finish_json(input: &str) -> String {
+        let send = match serde_json::from_str::<FinishInput>(input) {
+            Ok(i) if i.why != "denied" => json!({ "body": body(&i.code, &i.user, "end", i.now, None), "tries": 1 }),
+            _ => Value::Null,
+        };
+        json!({ "send": send }).to_string()
+    }
+
+    /// 서버 답(상태 번호, 못 닿았으면 0)을 보고 다음에 할 일:
+    /// -1 = 접속 코드를 거절(403)·잠김(429) → 운행을 끝낸다 · 0 = 그만 보낸다 · 양수 = 그 ms 만큼 쉬고 다시 보낸다
+    pub fn car_after_post(status: i32, attempt: i32, tries: i32) -> i64 {
+        if status == 403 || status == 429 {
+            return -1;
+        }
+        if (status > 0 && status < 500) || attempt >= tries {
+            return 0;
+        }
+        RETRY_MS * attempt.max(1) as i64
+    }
 }
+#[cfg(not(target_arch = "wasm32"))]
+pub use phone::{car_after_post, car_finish_json, car_start_json, car_step_json};
+
+// ---------- 중계 서버·화면(wasm text_call 8~14, ai.rs 가 넘겨 준다). JS 는 KV·FCM·그리기만 한다 ----------
+// 글자열로만 주고받는다. 숫자 칸은 JS 가 String(숫자)로, 숫자가 아니면 'NaN' 을 넣는다(여기서 걸러진다).
+#[cfg(feature = "ai")]
+mod desk {
+    use super::*;
+    use crate::json::{self, Value};
+
+    const MAX_LOG: usize = 50;
+    const MAX_OFFICE_DEVICES: usize = 10;
+    const MAX_USER_UNITS: usize = 40;
+    const MAX_DIST_M: f64 = 1_000_000.0;
+    // 같은 사람의 도착 알림이 이 안에 또 오면(폰이 답을 못 받아 다시 보낸 것) 다시 울리지 않는다. 진짜 재도착은 폰이 30분 뒤에야 보낸다
+    const DEDUPE_MS: f64 = 10.0 * 60.0 * 1000.0;
+    const STALE_MS: f64 = 2.0 * 60.0 * 1000.0;       // 이만큼 새 위치가 없으면 '신호 없음'으로 본다
+    const END_SHOW_MS: f64 = 10.0 * 60.0 * 1000.0;   // 운행이 끝난 까닭을 카드에 보여 주는 시간
+
+    fn num(s: &str) -> f64 {
+        s.parse().unwrap_or(f64::NAN)
+    }
+    // JS Math.round 와 같다(반은 위로)
+    fn js_round(v: f64) -> f64 {
+        (v + 0.5).floor()
+    }
+    // 소수 다섯 자리 ≈ 1m
+    fn round5(v: f64) -> f64 {
+        js_round(v * 1e5) / 1e5
+    }
+    fn fnum(v: Option<f64>) -> String {
+        v.map_or_else(|| "null".to_string(), |x| format!("{x}"))
+    }
+    // 알림 주소(FCM 토큰) 모양. index.js validToken 과 같다
+    fn valid_token(t: &str) -> bool {
+        t.len() > 20 && t.len() <= 400 && t.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'-'))
+    }
+    // 이름: 제어 문자를 빼고 앞뒤 공백을 떼고 40자(UTF-16)까지
+    fn clean_user(v: &str) -> String {
+        let kept: String = v.chars().filter(|&c| c >= ' ' && c != '\u{7f}').collect();
+        let trimmed = kept.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}');
+        let mut units = 0;
+        trimmed
+            .chars()
+            .take_while(|c| {
+                units += c.len_utf16();
+                units <= MAX_USER_UNITS
+            })
+            .collect()
+    }
+
+    // KV car:office — 회사 위치·반경·사무실 기기(주소, 이름, 넣은 시각)
+    struct Desk {
+        lat: Option<f64>,
+        lng: Option<f64>,
+        radius: f64,
+        devices: Vec<(String, String, f64)>,
+    }
+
+    fn load_desk(raw: &str) -> Desk {
+        let v = json::parse(raw).unwrap_or(Value::Null);
+        let n = |k: &str| v.get(k).and_then(Value::as_num);
+        let devices = v.get("devices").and_then(Value::as_arr).unwrap_or(&[]);
+        Desk {
+            lat: n("lat"),
+            lng: n("lng"),
+            radius: n("radius").unwrap_or(DEFAULT_RADIUS_M),
+            devices: devices
+                .iter()
+                .filter_map(|d| {
+                    let user = d.get("user").and_then(Value::as_str).unwrap_or("");
+                    Some((d.get("token")?.as_str()?.to_string(), user.to_string(), d.get("at").and_then(Value::as_num).unwrap_or(0.0)))
+                })
+                .collect(),
+        }
+    }
+
+    fn desk_json(d: &Desk) -> String {
+        let devices = Value::Arr(
+            d.devices
+                .iter()
+                .map(|(token, user, at)| Value::obj([("token", Value::Str(token.clone())), ("user", Value::Str(user.clone())), ("at", Value::Num(*at))]))
+                .collect(),
+        );
+        format!("{{\"lat\":{},\"lng\":{},\"radius\":{},\"devices\":{}}}", fnum(d.lat), fnum(d.lng), d.radius as i64, devices.to_json())
+    }
+
+    fn bad(error: &str) -> Vec<String> {
+        vec!["400".into(), format!("{{\"ok\":false,\"error\":\"{error}\"}}"), String::new()]
+    }
+
+    /// 8 — /car/office: [op, token, user, lat, lng, radius('' = 그대로), car:office, car:log, now] → [상태 번호, 답, car:office 에 쓸 글('' = 안 씀)]
+    /// 답에는 기기 주소를 넣지 않는다 — 몇 대인지와 이 기기가 들어 있는지만.
+    fn office_op(a: &[String]) -> Vec<String> {
+        let [op, token, user, lat, lng, radius, office_raw, log_raw, now] = a else {
+            return bad("bad_input");
+        };
+        let mut d = load_desk(office_raw);
+        let mut save = String::new();
+        match op.as_str() {
+            "join" | "leave" => {
+                if !valid_token(token) {
+                    return bad("bad_token");
+                }
+                d.devices.retain(|x| x.0 != *token);
+                if op == "join" {
+                    if d.devices.len() >= MAX_OFFICE_DEVICES {
+                        return bad("too_many");
+                    }
+                    d.devices.push((token.clone(), clean_user(user), num(now)));
+                }
+                save = desk_json(&d);
+            }
+            "place" => {
+                let (la, ln) = (num(lat), num(lng));
+                if !valid_place(la, ln) {
+                    return bad("bad_place");
+                }
+                if !radius.is_empty() {
+                    let r = num(radius);
+                    if !(r >= MIN_RADIUS_M && r <= MAX_RADIUS_M) {
+                        return bad("bad_radius");
+                    }
+                    d.radius = js_round(r);
+                }
+                d.lat = Some(round5(la));
+                d.lng = Some(round5(ln));
+                save = desk_json(&d);
+            }
+            "get" => {}
+            _ => return bad("bad_op"),
+        }
+        let log = match json::parse(log_raw) {
+            Some(v @ Value::Arr(_)) => v.to_json(),
+            _ => "[]".to_string(),
+        };
+        let reply = format!(
+            "{{\"ok\":true,\"office\":{{\"lat\":{},\"lng\":{},\"radius\":{},\"devices\":{}}},\"joined\":{},\"log\":{log},\"now\":{}}}",
+            fnum(d.lat),
+            fnum(d.lng),
+            d.radius as i64,
+            d.devices.len(),
+            d.devices.iter().any(|x| x.0 == *token),
+            num(now) as i64,
+        );
+        vec!["200".into(), reply, save]
+    }
+
+    /// 9 — /car: [event, user, lat, lng, dist, eta, car:office, car:log(도착일 때만 읽어서 준다), now]
+    ///   → [상태 번호, 답('' = 아래 알림을 보낸 뒤 10 번으로 답을 만든다), car:log 에 쓸 글('' = 안 씀), 제목, 글, 우선순위, 유효 시간, 알림에 실을 값(JSON), 받을 기기 주소…]
+    /// 이동 중 위치(pos)는 넘기기만 하고 어디에도 쓰지 않는다. 도착(arrive)만 기록에 남긴다(누가·언제·거리).
+    fn event(a: &[String]) -> Vec<String> {
+        let [event, user, lat, lng, dist, eta, office_raw, log_raw, now] = a else {
+            return bad("bad_input");
+        };
+        let kind = match event.as_str() {
+            "arrive" => "car",
+            "pos" => "carpos",
+            "end" => "carend",
+            _ => return bad("bad_event"),
+        };
+        let user = Some(clean_user(user)).filter(|u| !u.is_empty()).unwrap_or_else(|| "회사차".to_string());
+        let now = num(now);
+        let mut place = String::new();   // 알림에 싣는 위치 칸(JSON 조각). 운행 끝에는 없다
+        let (mut dist_m, mut eta_min) = (0.0, 0.0);
+        if event != "end" {
+            let (la, ln, di) = (num(lat), num(lng), num(dist));
+            if !valid_place(la, ln) || !(di >= 0.0 && di <= MAX_DIST_M) {
+                return bad("bad_place");
+            }
+            dist_m = js_round(di);
+            let e = num(eta);
+            eta_min = if e.is_finite() { js_round(e).clamp(0.0, ETA_MAX_MIN as f64) } else { 0.0 };
+            place = format!(",\"lat\":{},\"lng\":{},\"dist\":{},\"eta\":{}", round5(la), round5(ln), dist_m as i64, eta_min as i64);
+        }
+        let mut save_log = String::new();
+        if event == "arrive" {
+            // ponytail: 두 대가 같은 순간에 도착하면 기록 한 줄이 빠질 수 있다(읽고 쓰는 사이 틈). 차가 여러 대로 늘면 Durable Object 로 바꾼다
+            let mut log = match json::parse(log_raw) {
+                Some(Value::Arr(rows)) => rows,
+                _ => Vec::new(),
+            };
+            let again = |x: &Value| x.get("user").and_then(Value::as_str) == Some(user.as_str()) && x.get("t").and_then(Value::as_num).is_some_and(|t| now - t < DEDUPE_MS);
+            if log.iter().any(again) {
+                return vec!["200".into(), "{\"ok\":true,\"duplicate\":true,\"sent\":0}".into(), String::new()];
+            }
+            log.push(Value::obj([("t", Value::Num(now)), ("user", Value::Str(user.clone())), ("dist", Value::Num(dist_m)), ("eta", Value::Num(eta_min))]));
+            let extra = log.len().saturating_sub(MAX_LOG);
+            log.drain(..extra);
+            save_log = Value::Arr(log).to_json();
+        }
+        let desk = load_desk(office_raw);
+        if desk.devices.is_empty() {
+            return vec!["200".into(), "{\"ok\":true,\"sent\":0,\"devices\":0}".into(), save_log];
+        }
+        let (title, text) = match event.as_str() {
+            "arrive" => ("🚗 회사차 곧 도착", format!("{user} · 회사까지 {} · 약 {}분", km_text(dist_m), eta_min as i64)),
+            "pos" => ("회사차 위치", user.clone()),
+            _ => ("회사차 운행 종료", user.clone()),
+        };
+        // 도착 알림은 급하게, 10분 늦으면 소용없다. 위치는 조용히, 1분 지나면 버린다
+        let (priority, ttl) = if event == "arrive" { ("HIGH", "600s") } else { ("NORMAL", "60s") };
+        let extra = format!("{{\"kind\":\"{kind}\",\"who\":{},\"ts\":\"{}\"{place}}}", Value::Str(user.clone()).to_json(), now as i64);
+        let mut out = vec!["200".into(), String::new(), save_log, title.into(), text, priority.into(), ttl.into(), extra];
+        out.extend(desk.devices.into_iter().map(|d| d.0));
+        out
+    }
+
+    /// 10 — 알림을 보낸 뒤: [car:office(9 번에 준 그대로), 기기별 결과(ok·gone·error)…] → [상태 번호, 답, car:office 에 쓸 글('' = 안 씀)]
+    /// 앱을 지운 사무실 기기(gone)는 목록에서 뺀다.
+    fn after_push(a: &[String]) -> Vec<String> {
+        let Some((office_raw, results)) = a.split_first() else {
+            return bad("bad_input");
+        };
+        let mut d = load_desk(office_raw);
+        let mut save = String::new();
+        if results.len() == d.devices.len() && results.iter().any(|r| r == "gone") {
+            let mut i = 0;
+            d.devices.retain(|_| {
+                i += 1;
+                results[i - 1] != "gone"
+            });
+            save = desk_json(&d);
+        }
+        let sent = results.iter().filter(|r| *r == "ok").count();
+        vec!["200".into(), format!("{{\"ok\":true,\"sent\":{sent},\"devices\":{}}}", results.len()), save]
+    }
+
+    // 운행이 끝난(또는 시작하지 못한) 까닭을 사람에게 보일 글
+    fn end_text(why: &str) -> &'static str {
+        match why {
+            "manual" => "운행을 끝냈습니다",
+            "arrived" => "회사에 도착해 운행이 끝났습니다",
+            "timeout" => "12시간이 지나 운행이 끝났습니다",
+            "denied" => "접속 코드가 바뀌어 운행이 멈췄습니다. 앱을 다시 열어 주세요",
+            "no_location" => "위치를 읽을 수 없어 시작하지 못했습니다. 휴대폰 위치(GPS)를 켜 주세요",
+            "error" => "운행을 시작하지 못했습니다. 앱을 다시 열고 눌러 주세요",
+            "killed" => "휴대폰이 앱을 꺼서 운행이 멈췄습니다. [배터리 절약에서 이 앱 빼기]를 눌러 주세요",
+            _ => "",
+        }
+    }
+
+    /// 11 — 운전자 카드: [운행 중 '1', 회사까지 m(모르면 -1), 마지막으로 고친 시각, 끝난 까닭, now] → [상태 글, 색, 끝난 까닭 글]
+    fn card_text(a: &[String]) -> Option<Vec<String>> {
+        let [running, dist, at, why, now] = a else {
+            return None;
+        };
+        let (dist, at, now) = (num(dist), num(at), num(now));
+        let ended = if running != "1" && now - at < END_SHOW_MS { end_text(why) } else { "" };
+        let (text, tone) = if running != "1" {
+            (if ended.is_empty() { "운행 전" } else { "운행 끝" }.to_string(), "")
+        } else if dist < 0.0 {
+            ("운행 중 · 위치 찾는 중".to_string(), "warn")
+        } else if now - at > STALE_MS {
+            ("운행 중 · 위치를 못 받는 중".to_string(), "warn")
+        } else {
+            (format!("운행 중 · 회사까지 {}", km_text(dist)), "ok")
+        };
+        Some(vec![text, tone.into(), ended.into()])
+    }
+
+    /// 12 — 사무실 화면의 큰 글: [마지막으로 받은 알림 종류('' = 없음), 누구, 회사까지 m, 분, 받은 시각, now, 받은 시각 글] → [글, 색]
+    fn now_text(a: &[String]) -> Option<Vec<String>> {
+        let [kind, who, dist, eta, ts, now, clock] = a else {
+            return None;
+        };
+        let (dist, ts, now) = (num(dist), num(ts), num(now));
+        let (text, tone) = if kind.is_empty() {
+            ("운행 중인 차가 없습니다".to_string(), "")
+        } else if kind == "carend" {
+            (format!("{who} · 운행 종료 ({clock})"), "")
+        } else if now - ts > STALE_MS {
+            (format!("{who} · {}분 전 위치 · 새 신호 없음", js_round((now - ts) / 60000.0) as i64), "warn")
+        } else if !(dist > HOME_M) {
+            (format!("{who} · 도착"), "ok")
+        } else {
+            (format!("{who} · 회사까지 {} · 약 {eta}분", km_text(dist)), if kind == "car" { "alert" } else { "ok" })
+        };
+        Some(vec![text, tone.into()])
+    }
+
+    /// ai.rs text_call 이 8~14 를 넘겨 준다. None = 인자 수가 틀림
+    pub fn text_op(op: u32, a: &[String]) -> Option<Vec<String>> {
+        match op {
+            8 => Some(office_op(a)),
+            9 => Some(event(a)),
+            10 => Some(after_push(a)),
+            11 => card_text(a),
+            12 => now_text(a),
+            13 => Some(vec![km_text(num(a.first()?))]),            // 거리 글: [m]
+            14 => Some(vec![end_text(a.first()?).to_string()]),   // 끝난 까닭 글: [why]
+            _ => None,
+        }
+    }
+}
+#[cfg(feature = "ai")]
+pub use desk::text_op;
 
 #[cfg(test)]
 mod tests {
@@ -358,7 +771,183 @@ mod tests {
         assert_eq!(w["dist"], 1112);
         assert_eq!(serde_json::from_str::<serde_json::Value>(&car_step_json("{")).unwrap()["ok"], false);
         assert_eq!(serde_json::from_str::<serde_json::Value>(&car_step_json(r#"{"office":{},"fix":{}}"#)).unwrap()["ok"], false);
-        let lim: serde_json::Value = serde_json::from_str(&car_limits_json()).unwrap();
-        assert_eq!(lim["maxTripMs"], MAX_TRIP_MS);
+    }
+
+    fn j(s: &str) -> serde_json::Value {
+        serde_json::from_str(s).unwrap()
+    }
+
+    #[test]
+    fn start_needs_code_and_https() {
+        let ok = j(&car_start_json(r#"{"code":"c","url":"https://x","user":"이","lat":37.5,"lng":127.0,"radius":1500,"now":7}"#));
+        assert_eq!(ok["ok"], true);
+        assert_eq!(ok["state"]["started"], 7);
+        assert_eq!(ok["office"]["radius"], 1500.0);
+        assert_eq!(ok["maxTripMs"], MAX_TRIP_MS);
+        assert_eq!(ok["gpsEveryMs"], GPS_EVERY_MS);
+        for bad in [r#"{"code":"","url":"https://x","lat":1,"lng":1,"now":1}"#, r#"{"code":"c","url":"http://x","lat":1,"lng":1,"now":1}"#, r#"{"code":"c","url":"https://x","now":1}"#, "{"] {
+            assert_eq!(j(&car_start_json(bad))["ok"], false, "{bad}");
+        }
+    }
+
+    #[test]
+    fn step_says_what_to_send_and_what_to_write_on_the_note() {
+        let input = |state: &str, lat: f64, t: i64| format!(r#"{{"code":"c","user":"이지형","office":{{"lat":37.5,"lng":127.0,"radius":1500}},"state":{state},"fix":{{"lat":{lat},"lng":127.0,"acc":8,"speed":10,"t":{t}}}}}"#);
+        // 8.9km: 5km 밖 → 보낼 것 없음, 상시 알림 글만
+        let far = j(&car_step_json(&input(r#"{"started":0}"#, 37.58, 1000)));
+        assert_eq!(far["send"], serde_json::Value::Null);
+        assert_eq!(far["note"], "회사까지 8.9km");
+        // 3초 뒤: 글을 고칠 때가 아니다(15초마다)
+        let soon = j(&car_step_json(&input(&far["state"].to_string(), 37.58, 4000)));
+        assert_eq!(soon["note"], "");
+        assert_ne!(j(&car_step_json(&input(&soon["state"].to_string(), 37.58, 16_000)))["note"], "");
+        // 반경 안으로: 도착 알림은 3번까지, 위치·거리·분을 싣는다
+        let inside = j(&car_step_json(&input(&soon["state"].to_string(), 37.51, 61_000)));
+        assert_eq!(inside["send"]["tries"], 3);
+        assert_eq!(j(inside["send"]["body"].as_str().unwrap()), serde_json::json!({ "code": "c", "event": "arrive", "user": "이지형", "t": 61_000, "lat": 37.51, "lng": 127.0, "dist": 1112, "eta": 3 }));
+        // 20초 뒤 위치: 한 번만 보낸다
+        let pos = j(&car_step_json(&input(&inside["state"].to_string(), 37.505, 81_000)));
+        assert_eq!(pos["send"]["tries"], 1);
+        assert_eq!(j(pos["send"]["body"].as_str().unwrap())["event"], "pos");
+    }
+
+    #[test]
+    fn finish_tells_the_server_unless_the_code_was_refused() {
+        let end = j(&car_finish_json(r#"{"code":"c","user":"이","why":"arrived","now":9}"#));
+        assert_eq!(j(end["send"]["body"].as_str().unwrap()), serde_json::json!({ "code": "c", "event": "end", "user": "이", "t": 9 }));
+        assert_eq!(end["send"]["tries"], 1);
+        assert_eq!(j(&car_finish_json(r#"{"code":"c","user":"이","why":"denied","now":9}"#))["send"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn after_post_retries_only_when_the_server_was_unreachable() {
+        assert_eq!(car_after_post(200, 1, 3), 0);
+        assert_eq!(car_after_post(400, 1, 3), 0);      // 우리 잘못 — 다시 보내도 같다
+        assert_eq!(car_after_post(403, 1, 3), -1);
+        assert_eq!(car_after_post(429, 2, 3), -1);
+        assert_eq!(car_after_post(0, 1, 3), 4_000);    // 못 닿음 → 4초, 8초 쉬고 다시
+        assert_eq!(car_after_post(503, 2, 3), 8_000);
+        assert_eq!(car_after_post(0, 3, 3), 0);        // 세 번째도 실패면 그만
+        assert_eq!(car_after_post(0, 1, 1), 0);        // 위치·운행 끝은 한 번만
+    }
+
+    #[test]
+    fn km_text_rounds_half_up() {
+        for (m, want) in [(0.0, "0m"), (999.4, "999m"), (999.5, "1.0km"), (1049.0, "1.0km"), (1049.5, "1.0km"), (1050.0, "1.1km"), (1150.0, "1.2km"), (1412.0, "1.4km"), (12_345.0, "12.3km")] {
+            assert_eq!(km_text(m), want, "{m}");
+        }
+        assert_eq!(km_text(f64::NAN), "?");
+    }
+
+    #[cfg(feature = "ai")]
+    mod desk_tests {
+        use super::super::text_op;
+
+        const TABLET: &str = "office-tablet:aaaaaaaaaaaaaaaaaaaaaaaa";
+        const PHONE: &str = "office-phone:bbbbbbbbbbbbbbbbbbbbbbbbb";
+
+        fn call(op: u32, args: &[&str]) -> Vec<String> {
+            text_op(op, &args.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap()
+        }
+        fn office() -> String {
+            format!(r#"{{"lat":37.5,"lng":127,"radius":1500,"devices":[{{"token":"{TABLET}","user":"사무실","at":1}},{{"token":"{PHONE}","user":"","at":2}}]}}"#)
+        }
+
+        #[test]
+        fn office_join_place_get() {
+            assert_eq!(call(8, &["boom", "", "", "", "", "", "", "", "5"])[1], r#"{"ok":false,"error":"bad_op"}"#);
+            assert_eq!(call(8, &["join", "short", "", "", "", "", "", "", "5"])[1], r#"{"ok":false,"error":"bad_token"}"#);
+            let joined = call(8, &["join", TABLET, " 사무실\u{7} ", "NaN", "NaN", "", "", "", "5"]);
+            assert_eq!(joined[0], "200");
+            assert_eq!(joined[2], format!(r#"{{"lat":null,"lng":null,"radius":1500,"devices":[{{"token":"{TABLET}","user":"사무실","at":5}}]}}"#));
+            assert_eq!(joined[1], r#"{"ok":true,"office":{"lat":null,"lng":null,"radius":1500,"devices":1},"joined":true,"log":[],"now":5}"#);
+            // 같은 기기가 또 들어오면 한 대 그대로. 답에 기기 주소는 없다
+            let twice = call(8, &["join", TABLET, "사무실", "NaN", "NaN", "", &joined[2], "", "6"]);
+            assert!(twice[1].contains(r#""devices":1"#) && !twice[1].contains(TABLET), "{}", twice[1]);
+            // 회사 위치: 소수 다섯 자리. 반경은 줄 때만 바꾼다
+            let placed = call(8, &["place", "", "", "37.500004999", "127.000004", "2000", &twice[2], "", "7"]);
+            assert!(placed[2].starts_with(r#"{"lat":37.5,"lng":127,"radius":2000,"#), "{}", placed[2]);
+            let kept = call(8, &["place", "", "", "37.512346", "127.012346", "", &placed[2], "", "8"]);
+            assert!(kept[2].starts_with(r#"{"lat":37.51235,"lng":127.01235,"radius":2000,"#), "{}", kept[2]);
+            assert!(kept[1].contains(r#""joined":false"#), "{}", kept[1]);
+            for (lat, lng, radius, error) in [("95", "127", "", "bad_place"), ("0", "0", "", "bad_place"), ("NaN", "127", "", "bad_place"), ("37.5", "127", "100", "bad_radius"), ("37.5", "127", "9000", "bad_radius"), ("37.5", "127", "NaN", "bad_radius")] {
+                assert_eq!(call(8, &["place", "", "", lat, lng, radius, "", "", "9"])[1], format!(r#"{{"ok":false,"error":"{error}"}}"#));
+            }
+            // 열한 번째 기기는 받지 않는다
+            let mut ten = String::new();
+            for i in 0..10 {
+                ten = call(8, &["join", &format!("{TABLET}{i}"), "", "NaN", "NaN", "", &ten, "", "1"])[2].clone();
+            }
+            assert_eq!(call(8, &["join", PHONE, "", "NaN", "NaN", "", &ten, "", "1"])[1], r#"{"ok":false,"error":"too_many"}"#);
+            assert!(call(8, &["leave", &format!("{TABLET}3"), "", "NaN", "NaN", "", &ten, "", "1"])[1].contains(r#""devices":9"#));
+        }
+
+        #[test]
+        fn arrive_logs_once_and_tells_office_devices() {
+            let r = call(9, &["arrive", "이지형", "37.512346", "127.012346", "1412.4", "3.6", &office(), "", "1700000000000"]);
+            assert_eq!(r[..2], ["200", ""]);
+            assert_eq!(r[2], r#"[{"t":1700000000000,"user":"이지형","dist":1412,"eta":4}]"#);
+            assert_eq!(r[3..7], ["🚗 회사차 곧 도착", "이지형 · 회사까지 1.4km · 약 4분", "HIGH", "600s"]);
+            assert_eq!(r[7], r#"{"kind":"car","who":"이지형","ts":"1700000000000","lat":37.51235,"lng":127.01235,"dist":1412,"eta":4}"#);
+            assert_eq!(r[8..], [TABLET, PHONE]);
+            // 9분 뒤 같은 사람의 도착: 다시 울리지 않고 기록도 그대로
+            assert_eq!(call(9, &["arrive", "이지형", "37.51", "127.01", "1412", "4", &office(), &r[2], "1700000540000"]), ["200", r#"{"ok":true,"duplicate":true,"sent":0}"#, ""]);
+            // 다른 사람, 또는 10분 뒤는 새 도착
+            assert_eq!(call(9, &["arrive", "박", "37.51", "127.01", "900", "2", &office(), &r[2], "1700000540000"])[1], "");
+            assert_eq!(call(9, &["arrive", "이지형", "37.51", "127.01", "900", "2", &office(), &r[2], "1700000600000"])[1], "");
+            // 사무실 기기가 없으면 기록만 남긴다. 이름이 비면 '회사차'
+            let nobody = call(9, &["arrive", " ", "37.51", "127.01", "900", "2", "", &r[2], "1700000700000"]);
+            assert_eq!(nobody[1], r#"{"ok":true,"sent":0,"devices":0}"#);
+            assert!(nobody[2].ends_with(r#",{"t":1700000700000,"user":"회사차","dist":900,"eta":2}]"#), "{}", nobody[2]);
+            // 기록은 50건까지
+            let mut log = String::new();
+            for i in 0..60_i64 {
+                log = call(9, &["arrive", &format!("u{i}"), "37.51", "127.01", "900", "2", "", &log, &(1_700_000_000_000 + i).to_string()])[2].clone();
+            }
+            assert_eq!(log.matches(r#""user""#).count(), 50);
+            assert!(log.starts_with(r#"[{"t":1700000000010,"user":"u10""#), "{}", &log[..60]);
+        }
+
+        #[test]
+        fn position_and_end_are_quiet_and_never_logged() {
+            let pos = call(9, &["pos", "이지형", "37.51", "127.01", "640", "2", &office(), "", "5"]);
+            assert_eq!(pos[2..7], ["", "회사차 위치", "이지형", "NORMAL", "60s"]);
+            let end = call(9, &["end", "이지형", "NaN", "NaN", "NaN", "NaN", &office(), "", "5"]);
+            assert_eq!(end[2..8], ["", "회사차 운행 종료", "이지형", "NORMAL", "60s", r#"{"kind":"carend","who":"이지형","ts":"5"}"#]);
+            assert_eq!(call(9, &["boom", "", "", "", "", "", "", "", "5"])[1], r#"{"ok":false,"error":"bad_event"}"#);
+            for (lat, lng, dist) in [("NaN", "127", "10"), ("37.5", "127", "-1"), ("37.5", "127", "NaN"), ("95", "127", "10"), ("37.5", "127", "1000001")] {
+                assert_eq!(call(9, &["pos", "", lat, lng, dist, "1", &office(), "", "5"])[1], r#"{"ok":false,"error":"bad_place"}"#, "{lat} {lng} {dist}");
+            }
+        }
+
+        #[test]
+        fn gone_devices_are_dropped_after_the_push() {
+            assert_eq!(call(10, &[&office(), "ok", "error"]), ["200", r#"{"ok":true,"sent":1,"devices":2}"#, ""]);
+            let r = call(10, &[&office(), "gone", "ok"]);
+            assert_eq!(r[1], r#"{"ok":true,"sent":1,"devices":2}"#);
+            assert_eq!(r[2], format!(r#"{{"lat":37.5,"lng":127,"radius":1500,"devices":[{{"token":"{PHONE}","user":"","at":2}}]}}"#));
+        }
+
+        #[test]
+        fn screen_texts() {
+            let now = 1_700_000_000_000_i64;
+            let card = |running: &str, dist: &str, ago: i64, why: &str| call(11, &[running, dist, &(now - ago).to_string(), why, &now.to_string()]);
+            assert_eq!(card("0", "-1", now, ""), ["운행 전", "", ""]);
+            assert_eq!(card("1", "-1", 0, ""), ["운행 중 · 위치 찾는 중", "warn", ""]);
+            assert_eq!(card("1", "3210", 1000, ""), ["운행 중 · 회사까지 3.2km", "ok", ""]);
+            assert_eq!(card("1", "3210", 5 * 60_000, ""), ["운행 중 · 위치를 못 받는 중", "warn", ""]);
+            assert_eq!(card("0", "-1", 1000, "manual"), ["운행 끝", "", "운행을 끝냈습니다"]);
+            assert_eq!(card("0", "-1", 11 * 60_000, "manual"), ["운행 전", "", ""]);
+            assert_eq!(card("0", "-1", 1000, "mystery"), ["운행 전", "", ""]);
+            let big = |kind: &str, dist: &str, ago: i64| call(12, &[kind, "이지형", dist, "4", &(now - ago).to_string(), &now.to_string(), "11/30 10:05"]);
+            assert_eq!(call(12, &["", "", "NaN", "0", "0", "1", ""]), ["운행 중인 차가 없습니다", ""]);
+            assert_eq!(big("carpos", "1412", 0), ["이지형 · 회사까지 1.4km · 약 4분", "ok"]);
+            assert_eq!(big("car", "1412", 0), ["이지형 · 회사까지 1.4km · 약 4분", "alert"]);
+            assert_eq!(big("carpos", "40", 0), ["이지형 · 도착", "ok"]);
+            assert_eq!(big("carpos", "1412", 5 * 60_000), ["이지형 · 5분 전 위치 · 새 신호 없음", "warn"]);
+            assert_eq!(big("carend", "NaN", 0), ["이지형 · 운행 종료 (11/30 10:05)", ""]);
+            assert_eq!(call(13, &["1412"]), ["1.4km"]);
+            assert!(call(14, &["killed"])[0].contains("배터리 절약"));
+        }
     }
 }

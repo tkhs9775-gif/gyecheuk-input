@@ -292,6 +292,8 @@ pub fn text_call(op: u32, args: &[String]) -> Option<Vec<String>> {
             let pins: Vec<(String, String)> = pins.chunks_exact(2).map(|p| (p[0].clone(), p[1].clone())).collect();
             Some(crate::voice::parse(said, active_type, has_active == "1", &pins).to_strings())
         }
+        // 회사차 도착 알림의 서버·화면 판단(car.rs)
+        (8..=14, _) => crate::car::text_op(op, args),
         _ => None,
     }
 }
@@ -527,7 +529,7 @@ mod tests {
         let got: Vec<u16> = out[..16].as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes(*b)).collect();
         assert_eq!(unpack(&got).into_iter().map(|u| text(u).unwrap()).collect::<Vec<_>>(), ["ok", "60"]);
         assert_eq!(unsafe { wasm_text_call(4, input.as_ptr(), units, out.as_mut_ptr(), 5) }, -2);
-        assert_eq!(unsafe { wasm_text_call(9, input.as_ptr(), units, out.as_mut_ptr(), 32) }, -1);
+        assert_eq!(unsafe { wasm_text_call(99, input.as_ptr(), units, out.as_mut_ptr(), 32) }, -1);   // 모르는 op (8~14 는 car.rs 가 쓴다)
         let lone = bytes(&[1, 0, 0xD800]);
         assert_eq!(unsafe { wasm_text_call(4, lone.as_ptr(), 3, out.as_mut_ptr(), 32) }, -1);
         let empty = bytes(&pack(&[String::new(), String::new()]));

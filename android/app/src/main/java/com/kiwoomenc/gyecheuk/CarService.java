@@ -26,22 +26,19 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 
-// 회사차 운행 서비스 (1.36). Pro 판에만 들어 있다 — 직원용 APK 에는 이 클래스도, 이 서비스의 권한도 없다(src/pro).
-// [운행 시작]을 누른 동안만 위치를 읽는다. 위치마다 무엇을 할지는 Rust(rust-core/src/car.rs)가 정한다:
+// 회사차 운행 서비스 (1.36). 직원용·Pro 두 앱에 모두 들어 있다(운전자는 어느 앱이든 쓴다. 사무실 화면만 Pro).
+// [운행 시작]을 누른 동안만 위치를 읽는다. 이 클래스는 안드로이드가 자바로만 내주는 것(상시 서비스·위치 읽기·알림 띄우기·보내기)만 한다.
+// 무엇을 언제 보낼지, 알림에 뭐라고 적을지, 다시 보낼지, 언제 끝낼지는 전부 Rust(rust-core/src/car.rs)가 정한다:
 //   곧 도착(arrive) → 서버 /car → 사무실 화면 기기에 알림 · 위치(pos, 회사 5km 안에서만) · 자동 종료(end)
 // 위치는 이 폰에 저장하지 않는다(화면에 보여 줄 '회사까지 거리'만 남긴다). 접속 코드는 메모리에만 둔다.
 public class CarService extends Service implements LocationListener {
 
     private static final String CHANNEL = "kieum_car_trip";
     private static final int NOTE_ID = 7301;
-    private static final long NOTE_EVERY_MS = 15_000;      // 상시 알림의 '회사까지 ○km' 글자를 고치는 간격
-    private static final int ARRIVE_TRIES = 3;             // 도착 알림은 답을 못 받으면 다시 보낸다(서버가 10분 안 중복을 걸러 준다)
-    private static final long RETRY_MS = 4_000;
     private static final int NET_TIMEOUT_MS = 10_000;
     private static final float NO_ACCURACY = 9_999f;       // 정확도를 모르는 위치는 Rust 가 버리게 한다
 
@@ -55,7 +52,6 @@ public class CarService extends Service implements LocationListener {
     private JSONObject office;
     private JSONObject state;    // car.rs 가 돌려준 상태. 이 서비스는 들여다보지 않고 그대로 되돌려 준다
     private boolean running;
-    private long lastNoteAt;
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -76,21 +72,24 @@ public class CarService extends Service implements LocationListener {
         code = text(intent, MainActivity.CAR_CODE);
         url = text(intent, MainActivity.CAR_URL);
         user = text(intent, MainActivity.CAR_USER);
-        if (!RustCore.isLoaded() || code.isEmpty() || !url.startsWith("https://")) {
-            finish("error");
-            return START_NOT_STICKY;
-        }
         long gpsEveryMs;
         long maxTripMs;
         try {
-            office = new JSONObject()
+            if (!RustCore.isLoaded()) throw new JSONException("Rust 코어 없음");
+            JSONObject start = new JSONObject(RustCore.carStart(new JSONObject()
+                .put("code", code)
+                .put("url", url)
+                .put("user", user)
                 .put("lat", intent.getDoubleExtra(MainActivity.CAR_LAT, 0))
                 .put("lng", intent.getDoubleExtra(MainActivity.CAR_LNG, 0))
-                .put("radius", intent.getDoubleExtra(MainActivity.CAR_RADIUS, 0));
-            state = new JSONObject().put("started", System.currentTimeMillis());
-            JSONObject limits = new JSONObject(RustCore.carLimits());
-            gpsEveryMs = limits.getLong("gpsEveryMs");
-            maxTripMs = limits.getLong("maxTripMs");
+                .put("radius", intent.getDoubleExtra(MainActivity.CAR_RADIUS, 0))
+                .put("now", System.currentTimeMillis())
+                .toString()));
+            if (!start.optBoolean("ok")) throw new JSONException("시작할 수 없는 값");
+            office = start.getJSONObject("office");
+            state = start.getJSONObject("state");
+            gpsEveryMs = start.getLong("gpsEveryMs");
+            maxTripMs = start.getLong("maxTripMs");
         } catch (JSONException e) {
             finish("error");
             return START_NOT_STICKY;
@@ -135,21 +134,15 @@ public class CarService extends Service implements LocationListener {
                 .put("acc", loc.hasAccuracy() ? loc.getAccuracy() : NO_ACCURACY)
                 .put("speed", loc.hasSpeed() ? loc.getSpeed() : 0f)
                 .put("t", now);
-            JSONObject out = new JSONObject(RustCore.carStep(new JSONObject().put("office", office).put("state", state).put("fix", fix).toString()));
+            JSONObject out = new JSONObject(RustCore.carStep(new JSONObject().put("code", code).put("user", user).put("office", office).put("state", state).put("fix", fix).toString()));
             if (!out.optBoolean("ok")) return;
             state = out.getJSONObject("state");
+            send(out.optJSONObject("send"));
             int dist = out.optInt("dist", -1);
+            if (dist >= 0) prefs().edit().putInt(MainActivity.CAR_DIST, dist).putInt(MainActivity.CAR_ETA, out.optInt("eta")).putLong(MainActivity.CAR_AT, now).apply();
+            String text = out.optString("note");
+            if (!text.isEmpty()) getSystemService(NotificationManager.class).notify(NOTE_ID, note(text));
             String end = out.optString("end");
-            if (dist >= 0) {
-                int eta = out.optInt("eta");
-                if (out.optBoolean("arrive")) send("arrive", loc, dist, eta, ARRIVE_TRIES);
-                else if (out.optBoolean("pos")) send("pos", loc, dist, eta, 1);
-                prefs().edit().putInt(MainActivity.CAR_DIST, dist).putInt(MainActivity.CAR_ETA, eta).putLong(MainActivity.CAR_AT, now).apply();
-                if (end.isEmpty() && now - lastNoteAt >= NOTE_EVERY_MS) {
-                    lastNoteAt = now;
-                    getSystemService(NotificationManager.class).notify(NOTE_ID, note("회사까지 " + km(dist)));
-                }
-            }
             if (!end.isEmpty()) finish(end);
         } catch (JSONException e) {
             // 이 위치 하나를 못 쓴 것뿐이다(값이 숫자가 아님 등). 다음 위치에서 다시 판단한다
@@ -186,7 +179,11 @@ public class CarService extends Service implements LocationListener {
         stopListening();
         if (running) {
             running = false;
-            if (!"denied".equals(why)) send("end", null, 0, 0, 1);
+            try {
+                send(new JSONObject(RustCore.carFinish(new JSONObject().put("code", code).put("user", user).put("why", why).put("now", System.currentTimeMillis()).toString())).optJSONObject("send"));
+            } catch (JSONException e) {
+                // 운행 끝을 알리지 못했을 뿐이다. 사무실 화면은 2분 뒤 '새 신호 없음'으로 바뀐다
+            }
         }
         prefs().edit()
             .putBoolean(MainActivity.CAR_RUNNING, false)
@@ -237,32 +234,25 @@ public class CarService extends Service implements LocationListener {
             .build();
     }
 
-    // 서버로 보낸다. 403(접속 코드가 바뀜)·429(잠김)면 운행을 끝낸다 — 틀린 코드를 되풀이하면 이 폰의 다른 기능까지 10분 잠긴다
-    private void send(String event, Location loc, int dist, int eta, int tries) {
-        final String body;
-        try {
-            JSONObject o = new JSONObject().put("code", code).put("event", event).put("user", user).put("t", System.currentTimeMillis());
-            if (loc != null) o.put("lat", loc.getLatitude()).put("lng", loc.getLongitude()).put("dist", dist).put("eta", eta);
-            body = o.toString();
-        } catch (JSONException e) {
-            return;   // 숫자가 아닌 위치는 보내지 않는다
-        }
+    // Rust 가 정해 준 것({body, tries})을 서버로 보낸다. 답을 보고 다시 보낼지·운행을 끝낼지도 Rust 가 정한다(carAfterPost)
+    private void send(JSONObject what) {
+        if (what == null) return;
+        final String body = what.optString("body");
+        final int tries = what.optInt("tries", 1);
         try {
             net.execute(() -> {
-                for (int i = 0; i < tries; i++) {
-                    int status = post(body);
-                    if (status == 403 || status == 429) {
+                for (int attempt = 1; ; attempt++) {
+                    long next = RustCore.carAfterPost(post(body), attempt, tries);
+                    if (next < 0) {
                         main.post(() -> finish("denied"));
                         return;
                     }
-                    if (status > 0 && status < 500) return;
-                    if (i + 1 < tries) {
-                        try {
-                            Thread.sleep(RETRY_MS * (i + 1));
-                        } catch (InterruptedException e) {
-                            Thread.currentThread().interrupt();
-                            return;
-                        }
+                    if (next == 0) return;
+                    try {
+                        Thread.sleep(next);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
                     }
                 }
             });
@@ -299,9 +289,5 @@ public class CarService extends Service implements LocationListener {
     private static String text(Intent intent, String key) {
         String v = intent.getStringExtra(key);
         return v == null ? "" : v;
-    }
-
-    private static String km(int m) {
-        return m >= 1000 ? String.format(Locale.KOREA, "%.1fkm", m / 1000.0) : m + "m";
     }
 }
