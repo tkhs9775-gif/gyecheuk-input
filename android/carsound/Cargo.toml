@@ -1,0 +1,8 @@
+[package]
+name = "carsound"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# 회사차 도착 알림음 만들기(외부 라이브러리 없음). cargo run --release -- <출력 폴더>
+[workspace]

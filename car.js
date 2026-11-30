@@ -168,7 +168,7 @@ async function carEnsureMap() {
   const sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: MAP_MAX_ZOOM, attribution: 'Esri' });
   const map = L.map('carMapView', { layers: [street] }).setView(KOREA_CENTER, 7);
   L.control.layers({ '일반 지도': street, '위성': sat }).addTo(map);
-  carState.ring = L.circle(KOREA_CENTER, { radius: 1500, color: '#2B6FB3', weight: 2, fillOpacity: 0.08 });
+  carState.ring = L.circle(KOREA_CENTER, { radius: 300, color: '#2B6FB3', weight: 2, fillOpacity: 0.08 });
   carState.home = L.circleMarker(KOREA_CENTER, { radius: 7, color: '#FFFFFF', weight: 3, fillColor: '#2B6FB3', fillOpacity: 1 });
   carState.dot = L.circleMarker(KOREA_CENTER, { radius: 11, color: '#FFFFFF', weight: 3, fillColor: '#E5484D', fillOpacity: 1 });
   carState.map = map;

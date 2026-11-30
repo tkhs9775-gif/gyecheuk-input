@@ -10,11 +10,13 @@
 //! 2. 위치 보내기(pos): 회사 5km 안에서만, 20초에 한 번. 그 밖에서는 위치를 어디에도 보내지 않는다.
 //! 3. 자동 종료(end): 회사 150m 안에 3분 머묾(나갔다 온 뒤에만) / 밖에서 반경 안으로 들어온 뒤 20분 내내 반경 안 / 시작 뒤 12시간.
 //!    운전자가 [운행 종료]를 잊어도 퇴근 뒤까지 위치를 읽지 않게 하려는 것.
-//! 4. 정확도가 300m 보다 나쁜 위치는 버린다(기지국 위치로 경계를 넘은 것처럼 보이는 일 방지). 150m 머묾 판정은 100m 이내 위치만 쓴다.
+//! 4. 정확도가 100m 보다 나쁜 위치는 버린다(기지국 위치로 경계를 넘은 것처럼 보이는 일 방지 — 기본 반경이 300m 라 2026-11-30 300→100m 로 조임).
+//!    150m 머묾 판정도 100m 이내 위치만 쓴다.
+//! 반경 기본값 300m(2026-11-30 사용자 결정, 어림 1분 전에 울림). 사무실 화면에서 300m / 500m / 1km 를 고른다.
 //!
 //! 시각은 모두 폰 시계의 밀리초다. 위치·시각 값은 이 함수 밖으로 저장하지 않는다(상태는 서비스가 메모리에 들고 있다).
 
-pub const DEFAULT_RADIUS_M: f64 = 1500.0;
+pub const DEFAULT_RADIUS_M: f64 = 300.0;
 const MIN_RADIUS_M: f64 = 300.0;
 const MAX_RADIUS_M: f64 = 5000.0;
 const REARM_FACTOR: f64 = 1.2;
@@ -25,7 +27,7 @@ const HOME_M: f64 = 150.0;
 const HOME_STAY_MS: i64 = 3 * 60 * 1000;
 const AFTER_ARRIVE_END_MS: i64 = 20 * 60 * 1000;
 pub const MAX_TRIP_MS: i64 = 12 * 60 * 60 * 1000;
-const MAX_ACC_M: f64 = 300.0;
+const MAX_ACC_M: f64 = 100.0;
 const HOME_ACC_M: f64 = 100.0;
 pub const GPS_EVERY_MS: i64 = 5 * 1000;
 const NOTE_EVERY_MS: i64 = 15 * 1000;   // 상시 알림의 '회사까지 ○km' 글자를 고치는 간격
@@ -701,6 +703,19 @@ mod tests {
     }
 
     #[test]
+    fn default_300m_radius_alerts_at_300m_and_drops_fixes_worse_than_100m() {
+        let office = Office { radius: 0.0, ..OFFICE };
+        let mut s = State { started: 0, ..State::default() };
+        s = step(office, s, at(2000.0, 0)).state;
+        let near = step(office, s, at(500.0, MIN));
+        assert!(!near.arrive, "500m 는 아직");
+        let vague = step(office, near.state, Fix { acc: 150.0, ..at(250.0, 2 * MIN) });
+        assert!(!vague.arrive && vague.dist < 0.0, "정확도 150m 위치는 버린다");
+        let inside = step(office, vague.state, Fix { acc: 90.0, ..at(290.0, 2 * MIN) });
+        assert!(inside.arrive, "300m 안으로 들어오면 울린다");
+    }
+
+    #[test]
     fn staying_at_the_office_ends_the_trip_only_after_having_left() {
         // 주차장에서 [운행 시작]만 누르고 5분 서 있어도 끝나지 않는다
         let waiting = run(&[(20.0, 0), (20.0, 2 * MIN), (20.0, 5 * MIN)]);
@@ -859,8 +874,8 @@ mod tests {
             assert_eq!(call(8, &["join", "short", "", "", "", "", "", "", "5"])[1], r#"{"ok":false,"error":"bad_token"}"#);
             let joined = call(8, &["join", TABLET, " 사무실\u{7} ", "NaN", "NaN", "", "", "", "5"]);
             assert_eq!(joined[0], "200");
-            assert_eq!(joined[2], format!(r#"{{"lat":null,"lng":null,"radius":1500,"devices":[{{"token":"{TABLET}","user":"사무실","at":5}}]}}"#));
-            assert_eq!(joined[1], r#"{"ok":true,"office":{"lat":null,"lng":null,"radius":1500,"devices":1},"joined":true,"log":[],"now":5}"#);
+            assert_eq!(joined[2], format!(r#"{{"lat":null,"lng":null,"radius":300,"devices":[{{"token":"{TABLET}","user":"사무실","at":5}}]}}"#));
+            assert_eq!(joined[1], r#"{"ok":true,"office":{"lat":null,"lng":null,"radius":300,"devices":1},"joined":true,"log":[],"now":5}"#);
             // 같은 기기가 또 들어오면 한 대 그대로. 답에 기기 주소는 없다
             let twice = call(8, &["join", TABLET, "사무실", "NaN", "NaN", "", &joined[2], "", "6"]);
             assert!(twice[1].contains(r#""devices":1"#) && !twice[1].contains(TABLET), "{}", twice[1]);
