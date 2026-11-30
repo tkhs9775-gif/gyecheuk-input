@@ -32,6 +32,8 @@ public class PushService extends FirebaseMessagingService {
     private static final String CH_MEMO = "kieum_memo";
     private static final String CH_SCHEDULE = "kieum_schedule";
     private static final String CH_INPUT = "input_alerts";   // 예전 채널 이름 그대로(이미 켠 설정 유지)
+    private static final String CH_CAR = "kieum_car";        // 1.36 회사차 곧 도착
+    private static final int CAR_NOTE_ID = 7302;             // 한 칸만 쓴다(새 도착 알림이 앞의 것을 덮는다)
 
     @Override
     public void onNewToken(String token) {
@@ -44,7 +46,46 @@ public class PushService extends FirebaseMessagingService {
         String title = data.get("title");
         String body = data.get("body");
         if (title == null || body == null) return;
-        show(this, title, body, value(data, "kind"), value(data, "date"), value(data, "ts"), value(data, "site"), value(data, "fileId"));
+        String kind = value(data, "kind");
+        if (kind.startsWith("car")) {
+            // 1.36 회사차 도착 알림: 사무실 화면으로 지정한 Pro 기기만 받는다. 화면(web/car.js)이 읽어 가게 적어 두고,
+            // 곧 도착(car)만 크게 알린다 — 위치(carpos)·운행 끝(carend)은 알림을 띄우지 않는다
+            getSharedPreferences(MainActivity.CAR_PREFS, MODE_PRIVATE).edit()
+                .putString(MainActivity.CAR_LAST, new org.json.JSONObject(data).toString()).apply();
+            if ("car".equals(kind)) showCar(this, title, body);
+            return;
+        }
+        show(this, title, body, kind, value(data, "date"), value(data, "ts"), value(data, "site"), value(data, "fileId"));
+    }
+
+    // 회사차 곧 도착: 알람 소리로 울린다(휴대폰 알람 음량을 따른다). 소리는 휴대폰 설정 > 알림 > '회사차 도착'에서 바꿀 수 있다
+    private static void showCar(Context ctx, String title, String body) {
+        NotificationManager nm = ctx.getSystemService(NotificationManager.class);
+        NotificationChannel ch = new NotificationChannel(CH_CAR, "회사차 도착", NotificationManager.IMPORTANCE_HIGH);
+        ch.setDescription("회사차가 회사 근처에 오면 크게 알려 줍니다(사무실 화면으로 지정한 기기만)");
+        ch.setSound(android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM),
+            new android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_ALARM)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build());
+        ch.enableVibration(true);
+        ch.setVibrationPattern(new long[]{0, 400, 200, 400, 200, 400});
+        nm.createNotificationChannel(ch);
+        Intent intent = new Intent(ctx, MainActivity.class)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(EXTRA_OPEN, "{\"kind\":\"car\"}");
+        PendingIntent tap = PendingIntent.getActivity(ctx, CAR_NOTE_ID, intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        nm.notify(CAR_NOTE_ID, new Notification.Builder(ctx, CH_CAR)
+            .setSmallIcon(R.drawable.ic_stat_k)
+            .setColor(BRAND_BLUE)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setCategory(Notification.CATEGORY_ALARM)
+            .setShowWhen(true)
+            .setWhen(System.currentTimeMillis())
+            .setContentIntent(tap)
+            .setAutoCancel(true)
+            .build());
     }
 
     private static String value(Map<String, String> data, String key) {

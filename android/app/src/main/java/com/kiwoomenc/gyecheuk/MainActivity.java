@@ -62,6 +62,23 @@ public class MainActivity extends Activity {
     private static final int REQ_CAMERA = 1004;
     private static final int REQ_LOCATION_PERM = 1005;
     private static final int REQ_MEDIA_CAMERA_PERM = 1006;
+    private static final int REQ_CAR_PERM = 1007;
+    // 1.36 회사차 도착 알림(Pro). 운행 서비스 CarService 는 Pro 판(src/pro)에만 있어 여기서는 이름으로만 부른다. 아래 이름은 CarService·PushService 와 같이 쓴다
+    static final String CAR_SERVICE = "com.kiwoomenc.gyecheuk.CarService";
+    static final String CAR_STOP = "com.kiwoomenc.gyecheuk.CAR_STOP";
+    static final String CAR_PREFS = "car";
+    static final String CAR_RUNNING = "running";
+    static final String CAR_DIST = "dist";
+    static final String CAR_ETA = "eta";
+    static final String CAR_AT = "at";
+    static final String CAR_WHY = "why";
+    static final String CAR_LAST = "last";     // 사무실 기기가 마지막으로 받은 회사차 푸시(JSON)
+    static final String CAR_CODE = "code";
+    static final String CAR_URL = "url";
+    static final String CAR_USER = "user";
+    static final String CAR_LAT = "lat";
+    static final String CAR_LNG = "lng";
+    static final String CAR_RADIUS = "radius";
     private static final int MAX_BURST = 50;   // 웹 화면·서버의 사진 한도(MAX_PHOTOS)와 같다
     private static final long DAY_MS = 24L * 60 * 60 * 1000;
     private static final long SHOT_KEEP_MS = DAY_MS;               // 화면에 넘긴 촬영 원본(앱 캐시)을 남겨 두는 시간
@@ -722,6 +739,87 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public boolean isPro() {
             return BuildConfig.IS_PRO;
+        }
+
+        // ---------- 1.36 회사차 도착 알림(web/car.js) ----------
+
+        // 운행 시작. "ok" | "need_location"(위치 권한을 물었다 — 허용한 뒤 다시 누른다) | "error"
+        @JavascriptInterface
+        public String carStart(String code, String url, String user, double lat, double lng, double radius) {
+            if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                runOnUiThread(() -> requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_CAR_PERM));
+                return "need_location";
+            }
+            Intent i = new Intent().setClassName(MainActivity.this, CAR_SERVICE)
+                .putExtra(CAR_CODE, code == null ? "" : code)
+                .putExtra(CAR_URL, url == null ? "" : url)
+                .putExtra(CAR_USER, user == null ? "" : user)
+                .putExtra(CAR_LAT, lat)
+                .putExtra(CAR_LNG, lng)
+                .putExtra(CAR_RADIUS, radius);
+            try {
+                return startForegroundService(i) == null ? "error" : "ok";
+            } catch (SecurityException | IllegalStateException e) {
+                return "error";   // 화면이 꺼진 채 불렸거나 서비스를 시작할 수 없는 상태
+            }
+        }
+
+        @JavascriptInterface
+        public void carStop() {
+            try {
+                startService(new Intent().setClassName(MainActivity.this, CAR_SERVICE).setAction(CAR_STOP));
+            } catch (SecurityException | IllegalStateException e) {
+                // 서비스를 깨울 수 없으면 이미 멈춰 있는 것이다. 아래에서 표시만 고친다
+            }
+            getSharedPreferences(CAR_PREFS, MODE_PRIVATE).edit().putBoolean(CAR_RUNNING, false).apply();
+        }
+
+        // 운행 상태 {"running","dist"(회사까지 m, 모르면 -1),"eta"(분),"at"(마지막으로 고친 시각),"why"(끝난 까닭)}
+        @JavascriptInterface
+        public String carState() {
+            android.content.SharedPreferences p = getSharedPreferences(CAR_PREFS, MODE_PRIVATE);
+            try {
+                return new org.json.JSONObject()
+                    .put("running", p.getBoolean(CAR_RUNNING, false))
+                    .put("dist", p.getInt(CAR_DIST, -1))
+                    .put("eta", p.getInt(CAR_ETA, 0))
+                    .put("at", p.getLong(CAR_AT, 0))
+                    .put("why", p.getString(CAR_WHY, ""))
+                    .toString();
+            } catch (org.json.JSONException e) {
+                return "{}";
+            }
+        }
+
+        // 사무실 화면: 마지막으로 받은 회사차 푸시(PushService 가 적어 둔다). 없으면 빈 글
+        @JavascriptInterface
+        public String carLast() {
+            return getSharedPreferences(CAR_PREFS, MODE_PRIVATE).getString(CAR_LAST, "");
+        }
+
+        // 사무실 화면을 띄워 둔 동안 화면이 꺼지지 않게 한다
+        @JavascriptInterface
+        public void keepScreenOn(boolean on) {
+            runOnUiThread(() -> {
+                if (on) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            });
+        }
+
+        // 배터리 절약이 이 앱을 재우지 않게 돼 있는지(운행 서비스·사무실 알림이 끊기지 않게)
+        @JavascriptInterface
+        public boolean batteryFree() {
+            return getSystemService(android.os.PowerManager.class).isIgnoringBatteryOptimizations(getPackageName());
+        }
+
+        @JavascriptInterface
+        public void askBatteryFree() {
+            Uri app = Uri.parse("package:" + getPackageName());
+            try {
+                startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, app));
+            } catch (ActivityNotFoundException | SecurityException e) {
+                startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app));
+            }
         }
     }
 

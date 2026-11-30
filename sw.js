@@ -16,7 +16,7 @@ const LATER = [
   'logo.png', 'mark.png', 'manifest.json',
   `search.js?v=${V}`, `errlog.js?v=${V}`, `pdf-worker.js?v=${V}`, `cad-engine.js?v=${V}`, `cad.js?v=${V}`, `cadfiles.js?v=${V}`, `cad-worker.js?v=${V}`,
   `ocr-kit.js?v=${V}`, `schedule-parse.js?v=${V}`, `schedule.js?v=${V}`, `card-enhance.js?v=${V}`, `card-crop.js?v=${V}`, `card-detect.js?v=${V}`, `card-live.js?v=${V}`, `card-live-worker.js?v=${V}`, `contacts.js?v=${V}`,
-  `voice.js?v=${V}`,
+  `voice.js?v=${V}`, `car.js?v=${V}`,
 ];
 const SHELL = [...CORE, ...LATER];
 

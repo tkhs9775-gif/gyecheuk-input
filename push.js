@@ -171,6 +171,7 @@ function takePushOpen() {
   if (!o) return;
   if (/^\d{4}-\d{2}-\d{2}$/.test(o.date || '') && typeof schedOpenDay === 'function') pushJump(() => pushLeaveViewer().then(() => schedOpenDay(o.date)));
   else if (PUSH_OPEN_HASH[o.kind]) pushJump(() => pushOpenTarget(o));
+  else if (o.kind === 'car' && typeof carOpenOffice === 'function') pushJump(() => pushLeaveViewer().then(() => carOpenOffice()));   // 회사차 곧 도착 → 사무실 화면(car.js)
 }
 if (typeof window !== 'undefined') window.onPushOpen = () => takePushOpen();
 

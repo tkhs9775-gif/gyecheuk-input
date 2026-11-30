@@ -9,6 +9,8 @@ pub mod ai;
 pub mod json;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pushopen;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod car;
 pub mod merge;
 pub mod history;
 pub mod livepins;
@@ -811,6 +813,25 @@ mod jni_bridge {
         let (k, d, t, s, f) = (read(&kind), read(&date), read(&ts), read(&site), read(&file_id));
         let out = crate::pushopen::push_open_json(&k, &d, &t, &s, &f);
         env.new_string(out).expect("Failed to create JNI string").into_raw()
+    }
+
+    // 회사차 도착 알림 판단(car.rs). Pro 앱의 운행 서비스(CarService)가 위치를 받을 때마다 부른다
+    #[no_mangle]
+    pub extern "system" fn Java_com_kiwoomenc_gyecheuk_RustCore_carStep<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        input: JString<'local>,
+    ) -> jstring {
+        let raw: String = env.get_string(&input).map(|s| s.into()).unwrap_or_default();
+        env.new_string(crate::car::car_step_json(&raw)).expect("Failed to create JNI string").into_raw()
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_kiwoomenc_gyecheuk_RustCore_carLimits<'local>(
+        env: JNIEnv<'local>,
+        _class: JClass<'local>,
+    ) -> jstring {
+        env.new_string(crate::car::car_limits_json()).expect("Failed to create JNI string").into_raw()
     }
 
     #[no_mangle]
