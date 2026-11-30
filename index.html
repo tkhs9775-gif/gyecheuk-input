@@ -9,9 +9,9 @@
 <link rel="icon" href="data:,">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="manifest" href="manifest.json">
-<link rel="stylesheet" href="style.css?v=131">
-<link rel="stylesheet" href="theme.css?v=131">
-<link rel="stylesheet" href="brand.css?v=131">
+<link rel="stylesheet" href="style.css?v=132">
+<link rel="stylesheet" href="theme.css?v=132">
+<link rel="stylesheet" href="brand.css?v=132">
 <script>
 // 블랙 테마는 화면이 그려지기 전에 정해야 흰 화면이 번쩍이지 않는다: Pro 앱이거나 정보 탭에서 고른 값(theme)이 dark 면 <html data-theme="dark"> (theme.css 가 그 아래에서만 색을 바꾼다)
 (function () {
@@ -640,36 +640,6 @@
   <div id="gpsMapView" class="gps-map-view"></div>
 </div>
 
-<!-- Pro 전용: 회사차 사무실 화면(정보 탭 [사무실 화면], 도착 알림을 눌렀을 때). car.js -->
-<div id="carScreen" class="gps-map car-screen hidden" role="dialog" aria-modal="true" aria-label="회사차 사무실 화면">
-  <header class="pdf-topbar">
-    <button id="carClose" type="button" class="icon-btn" aria-label="사무실 화면 닫기">
-      <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 5l-7 7 7 7"/></svg>
-    </button>
-    <div class="pdf-title-wrap">
-      <strong>회사차</strong>
-      <small id="carSub" role="status" aria-live="polite"></small>
-    </div>
-    <button id="carPlace" type="button" class="pdf-save-btn">회사 위치 정하기</button>
-  </header>
-  <div id="carOffline" class="car-offline hidden" role="alert">연결 끊김 · 도착 알림을 받지 못할 수 있습니다</div>
-  <div id="carBig" class="car-big" role="status" aria-live="polite"></div>
-  <div id="carMapView" class="gps-map-view"></div>
-  <section class="car-panel" aria-label="도착 기록">
-    <div class="car-panel-head">
-      <strong>도착 기록</strong>
-      <label>알림 반경
-        <select id="carRadius">
-          <option value="300" selected>300m</option>
-          <option value="500">500m</option>
-          <option value="1000">1km</option>
-        </select>
-      </label>
-    </div>
-    <ul id="carLog" class="car-log"></ul>
-  </section>
-</div>
-
 <!-- PDF 전체화면 야장 오버레이 -->
 <div id="pdfViewer" class="pdf-viewer hidden" role="dialog" aria-modal="true" aria-label="도면 야장" tabindex="-1">
   <header class="pdf-topbar">
@@ -906,23 +876,6 @@
       <button id="pushTest" type="button" class="btn tonal grow">🔔 이 기기로 알림 시험</button>
     </div>
   </div>
-  <!-- 회사차 도착 알림(car.js): 운전자는 직원용·Pro 앱에서 [운행 시작]. 사무실에 둔 기기(Pro 앱만)는 알림 받기를 켜고 [사무실 화면] -->
-  <div id="carCard" class="card push-card car-card hidden">
-    <div class="pc-row"><span class="pc-label">🚗 회사차 도착 알림</span><span id="carStatus" class="pc-status"></span></div>
-    <p id="carNeedApk" class="pc-hint hidden">새 앱(1.36)을 설치하면 쓸 수 있습니다. <a id="carApkLink" href="#">새 앱 내려받기</a></p>
-    <div id="carBody">
-      <p id="carHint" class="pc-hint"></p>
-      <div class="row">
-        <button id="carTrip" type="button" class="btn primary grow">🚗 운행 시작</button>
-        <button id="carOffice" type="button" class="btn outline">사무실 화면</button>
-      </div>
-      <label id="carJoinRow" class="keep">
-        <input id="carJoin" type="checkbox">
-        <span>이 기기로 도착 알림 받기<small>사무실에 두는 태블릿·폰에서만 켭니다</small></span>
-      </label>
-      <button id="carBattery" type="button" class="btn outline small hidden">배터리 절약에서 이 앱 빼기</button>
-    </div>
-  </div>
   <button id="openManage" type="button" class="btn outline wide">현장·측정자 관리</button>
   <div id="apkNotice" class="card apk-notice hidden" role="status"></div>
   <button id="reloadApp" type="button" class="btn outline wide">최신 버전으로 새로고침</button>
@@ -974,36 +927,35 @@
   </a>
 </nav>
 
-<script src="config.js?v=131"></script>
-<script src="rust-core.js?v=131"></script>
-<script src="errlog.js?v=131"></script>
-<script src="weather.js?v=131"></script>
-<script src="entries.js?v=131"></script>
-<script src="push.js?v=131"></script>
-<script src="outbox.js?v=131"></script>
-<script src="phonecopy.js?v=131"></script>
-<script src="pinhistory.js?v=131"></script>
-<script src="perf.js?v=131"></script>
-<script src="search.js?v=131"></script>
-<script src="busy.js?v=131"></script>
-<script src="sitesort.js?v=131"></script>
-<script src="drawing.js?v=131"></script>
-<script src="voice.js?v=131"></script>
-<script src="cad-engine.js?v=131"></script>
-<script src="cad.js?v=131"></script>
-<script src="cadfiles.js?v=131"></script>
-<script src="gps.js?v=131"></script>
-<script src="gallery.js?v=131"></script>
-<script src="camera.js?v=131"></script>
-<script src="app.js?v=131"></script>
-<script src="ocr-kit.js?v=131"></script>
-<script src="schedule-parse.js?v=131"></script>
-<script src="schedule.js?v=131"></script>
-<script src="card-enhance.js?v=131"></script>
-<script src="card-crop.js?v=131"></script>
-<script src="card-detect.js?v=131"></script>
-<script src="card-live.js?v=131"></script>
-<script src="contacts.js?v=131"></script>
-<script src="car.js?v=131"></script>
+<script src="config.js?v=132"></script>
+<script src="rust-core.js?v=132"></script>
+<script src="errlog.js?v=132"></script>
+<script src="weather.js?v=132"></script>
+<script src="entries.js?v=132"></script>
+<script src="push.js?v=132"></script>
+<script src="outbox.js?v=132"></script>
+<script src="phonecopy.js?v=132"></script>
+<script src="pinhistory.js?v=132"></script>
+<script src="perf.js?v=132"></script>
+<script src="search.js?v=132"></script>
+<script src="busy.js?v=132"></script>
+<script src="sitesort.js?v=132"></script>
+<script src="drawing.js?v=132"></script>
+<script src="voice.js?v=132"></script>
+<script src="cad-engine.js?v=132"></script>
+<script src="cad.js?v=132"></script>
+<script src="cadfiles.js?v=132"></script>
+<script src="gps.js?v=132"></script>
+<script src="gallery.js?v=132"></script>
+<script src="camera.js?v=132"></script>
+<script src="app.js?v=132"></script>
+<script src="ocr-kit.js?v=132"></script>
+<script src="schedule-parse.js?v=132"></script>
+<script src="schedule.js?v=132"></script>
+<script src="card-enhance.js?v=132"></script>
+<script src="card-crop.js?v=132"></script>
+<script src="card-detect.js?v=132"></script>
+<script src="card-live.js?v=132"></script>
+<script src="contacts.js?v=132"></script>
 </body>
 </html>

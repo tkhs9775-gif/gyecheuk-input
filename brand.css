@@ -420,26 +420,6 @@ html[data-theme="dark"] .mb-text strong { color: #FF8A8E; }
 .push-card .pc-hint { margin: 8px 0 10px; font-size: 13px; color: var(--muted); line-height: 1.5; word-break: keep-all; }
 .push-card .row { gap: 8px; }
 
-/* 회사차 도착 알림(Pro, car.js). 정보 탭 카드는 위 알림 카드 모양을 그대로 쓴다. 아래는 사무실 화면(지도 위·아래 띠) */
-.car-card .pc-row { flex-wrap: wrap; }   /* 상태 글이 길면('운행 중 · 회사까지 3.2km') 제목 아래 줄로 내려간다 */
-.car-card .pc-label { white-space: nowrap; }
-.car-card .keep { margin: 14px 0 0; }
-.car-card .btn.small { margin-top: 12px; width: 100%; }
-.car-card .pc-hint a { color: var(--accent); font-weight: 800; }
-.car-offline { padding: 8px 16px; background: #B4232A; color: #FFF; font-size: 14px; font-weight: 800; }
-.car-big { padding: 14px 16px; background: #111827; color: #FFF; font-size: clamp(22px, 3.4vw, 46px); font-weight: 800; line-height: 1.35; word-break: keep-all; }   /* 벽에 둔 태블릿에서 멀리서도 읽히게 폭에 맞춰 키운다 */
-.car-big[data-tone="alert"] { background: #B4232A; }
-.car-big[data-tone="ok"] { background: #0E7A50; }
-.car-big[data-tone="warn"] { background: #9A6200; }
-.car-screen .gps-map-view { padding: 16px; color: #1B2A57; background: #E8EDF5; font-size: 15px; line-height: 1.5; }   /* 지도를 못 받았을 때의 안내 글 */
-.car-screen .gps-map-view.leaflet-container { padding: 0; }
-.car-panel { max-height: 34vh; overflow: auto; padding: 12px 16px 16px; background: #111827; color: #FFF; }
-.car-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; }
-.car-panel select { min-height: 44px; margin-left: 6px; padding: 0 10px; border-radius: 10px; border: 1px solid #4B5563; background: #1F2937; color: #FFF; font-size: 15px; }
-.car-log { list-style: none; margin: 8px 0 0; padding: 0; font-size: 15px; }
-.car-log li { padding: 9px 0; border-top: 1px solid rgba(255, 255, 255, .14); word-break: keep-all; }
-.car-log li.empty { color: #C7CEDB; }
-
 /* 기입 창 위 [일정 | 메모] 전환(2026-11-11 7차): 두 칸짜리 분절 버튼, 고른 쪽만 흰 판으로 떠오른다 */
 .kind-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 0 0 4px; padding: 4px; border-radius: 12px; background: var(--chip); }
 .kind-tabs[hidden] { display: none; }

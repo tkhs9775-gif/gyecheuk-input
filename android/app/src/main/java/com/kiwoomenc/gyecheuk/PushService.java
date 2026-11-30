@@ -32,10 +32,6 @@ public class PushService extends FirebaseMessagingService {
     private static final String CH_MEMO = "kieum_memo";
     private static final String CH_SCHEDULE = "kieum_schedule";
     private static final String CH_INPUT = "input_alerts";   // 예전 채널 이름 그대로(이미 켠 설정 유지)
-    // 1.36 회사차 곧 도착. 채널 소리는 만든 뒤 못 바꾸므로 소리를 바꾸면 ID 끝 번호도 올린다(옛 채널은 지운다)
-    private static final String CH_CAR = "kieum_car_s1";
-    private static final String CH_CAR_OLD = "kieum_car";    // 가지 빌드 시험판(기본 알람 소리)
-    private static final int CAR_NOTE_ID = 7302;             // 한 칸만 쓴다(새 도착 알림이 앞의 것을 덮는다)
 
     @Override
     public void onNewToken(String token) {
@@ -48,47 +44,7 @@ public class PushService extends FirebaseMessagingService {
         String title = data.get("title");
         String body = data.get("body");
         if (title == null || body == null) return;
-        String kind = value(data, "kind");
-        if (kind.startsWith("car")) {
-            // 1.36 회사차 도착 알림: 사무실 화면으로 지정한 Pro 기기만 받는다. 화면(web/car.js)이 읽어 가게 적어 두고,
-            // 곧 도착(car)만 크게 알린다 — 위치(carpos)·운행 끝(carend)은 알림을 띄우지 않는다
-            getSharedPreferences(MainActivity.CAR_PREFS, MODE_PRIVATE).edit()
-                .putString(MainActivity.CAR_LAST, new org.json.JSONObject(data).toString()).apply();
-            if ("car".equals(kind)) showCar(this, title, body);
-            return;
-        }
-        show(this, title, body, kind, value(data, "date"), value(data, "ts"), value(data, "site"), value(data, "fileId"));
-    }
-
-    // 회사차 곧 도착: 앱에 넣은 고정 소리(res/raw/car_arrive, android/carsound 로 만듦)를 알람 음량으로 울린다
-    private static void showCar(Context ctx, String title, String body) {
-        NotificationManager nm = ctx.getSystemService(NotificationManager.class);
-        nm.deleteNotificationChannel(CH_CAR_OLD);
-        NotificationChannel ch = new NotificationChannel(CH_CAR, "회사차 도착", NotificationManager.IMPORTANCE_HIGH);
-        ch.setDescription("회사차가 회사 근처에 오면 크게 알려 줍니다(사무실 화면으로 지정한 기기만)");
-        ch.setSound(android.net.Uri.parse("android.resource://" + ctx.getPackageName() + "/" + R.raw.car_arrive),
-            new android.media.AudioAttributes.Builder()
-                .setUsage(android.media.AudioAttributes.USAGE_ALARM)
-                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build());
-        ch.enableVibration(true);
-        ch.setVibrationPattern(new long[]{0, 400, 200, 400, 200, 400});
-        nm.createNotificationChannel(ch);
-        Intent intent = new Intent(ctx, MainActivity.class)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            .putExtra(EXTRA_OPEN, "{\"kind\":\"car\"}");
-        PendingIntent tap = PendingIntent.getActivity(ctx, CAR_NOTE_ID, intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        nm.notify(CAR_NOTE_ID, new Notification.Builder(ctx, CH_CAR)
-            .setSmallIcon(R.drawable.ic_stat_k)
-            .setColor(BRAND_BLUE)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setCategory(Notification.CATEGORY_ALARM)
-            .setShowWhen(true)
-            .setWhen(System.currentTimeMillis())
-            .setContentIntent(tap)
-            .setAutoCancel(true)
-            .build());
+        show(this, title, body, value(data, "kind"), value(data, "date"), value(data, "ts"), value(data, "site"), value(data, "fileId"));
     }
 
     private static String value(Map<String, String> data, String key) {

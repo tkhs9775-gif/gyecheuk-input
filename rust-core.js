@@ -675,8 +675,6 @@
     siteConfirm: rustSiteConfirm,
     valueFix: rustValueFix,
     voiceParse: rustVoiceParse,
-    // 2026-11-30 회사차 도착 알림(Rust car.rs text_call 11~14, web/car.js). 답 글자 묶음, wasm 이 없으면 null
-    carCall: (op, args) => textCall(op, (Array.isArray(args) ? args : []).map((v) => String(v ?? ''))),
     drawingNoticeDue: rustDrawingNoticeDue,
     pinValueCells: rustPinValueCells,
     pinValuesOnDrawing: rustPinValuesOnDrawing,
