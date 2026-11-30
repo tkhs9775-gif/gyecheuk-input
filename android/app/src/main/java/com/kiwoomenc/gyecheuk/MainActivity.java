@@ -71,7 +71,7 @@ public class MainActivity extends Activity {
     private static final String KEY_PENDING = "pending";           // 찍었지만 아직 웹 화면에 넘기지 못한 사진 파일 경로들
     private static final String PHOTO_ROOT = "계측사진";
     private static final String RECOVER_FOLDER = "촬영복구";
-    // 직원용/감독판 APK마다 시작 화면이 다르다 (app/build.gradle 의 productFlavors)
+    // 시작 화면 주소는 app/build.gradle 의 productFlavors 에서 정한다(직원용·Pro 는 같다)
     private static final String LIVE_URL = BuildConfig.LIVE_URL;
     private static final String LOCAL_URL = BuildConfig.LOCAL_URL;
     // 우리 화면 주소의 폴더(…/gyecheuk-input/). 이 아래만 앱 안에서 열고, 다른 주소는 휴대폰 브라우저로 넘긴다
