@@ -1,15 +1,10 @@
-// 현장 이름에서 지역(○○동·읍·면·리)을 뽑아 그 지역의 날씨를 보여 준다.
-// 위치 찾기는 OpenStreetMap(Nominatim), 날씨는 Open-Meteo. 둘 다 키가 필요 없고 브라우저에서 바로 부른다.
+// 현장 이름에서 지역(○○동·읍·면·리)을 뽑아 그 지역의 기상청 공식 관측을 보여 준다(2026-12-02, 옛 Open-Meteo 예보를 바꿈).
+// 위치 찾기는 OpenStreetMap(Nominatim, 키 없음, 브라우저에서 바로). 날씨는 중계 서버 /weather(기상청 키는 서버에만, 글은 Rust weather.rs 가 만든다).
 // 이 파일은 app.js보다 먼저 읽히므로, 화면 요소($)와 state는 함수가 불릴 때만 쓴다.
 
 const WEATHER_TTL_MS = 30 * 60 * 1000;
 const WEATHER_TIMEOUT_MS = 15 * 1000;   // 신호가 약하면 '불러오는 중'에 묶이지 않고 안내로 바뀐다
 const PLACE_TOKEN = /^[가-힣0-9]+(?:동|읍|면|리)$/;
-const WEATHER_TEXT = [
-  [[0], '☀ 맑음'], [[1, 2], '🌤 구름 조금'], [[3], '☁ 흐림'], [[45, 48], '🌫 안개'],
-  [[51, 53, 55, 56, 57], '🌦 이슬비'], [[61, 63, 65, 66, 67], '🌧 비'], [[71, 73, 75, 77], '❄ 눈'],
-  [[80, 81, 82], '🌦 소나기'], [[85, 86], '❄ 눈 소나기'], [[95, 96, 99], '⛈ 뇌우'],
-];
 const weatherCache = {};   // 지역 이름 → { at, data }
 
 // "당산동 신축공사 계측용역현장" → "당산동". 동·읍·면·리로 끝나는 첫 낱말을 쓰고, 없으면 ''
@@ -17,29 +12,18 @@ function siteToPlace(siteName) {
   return String(siteName ?? '').split(/[\s,()·_\-/]+/).find((t) => PLACE_TOKEN.test(t)) ?? '';
 }
 
-function weatherText(code) {
-  const hit = WEATHER_TEXT.find(([codes]) => codes.includes(code));
-  return hit ? hit[1] : '날씨 정보';
-}
-
-const rain = (mm) => `${Number(mm ?? 0).toFixed(1).replace(/\.0$/, '')}mm`;
-
-// 기록 칸에 붙이는 한 줄 (80자 이내)
-function weatherLine(w) {
-  return `${weatherText(w.code)} ${w.temp}°C · 오늘 강수 ${rain(w.today)} · 어제 강수 ${rain(w.yesterday)}`;
-}
-
 // 이 폰에서 지역을 직접 고쳐 둔 게 있으면 그것을 먼저 쓴다
 const placeKeyword = (siteName) => store.get(`place:${siteName}`) || siteToPlace(siteName);
 
-// 두 외부 서비스 공통: 시간 제한을 두고 JSON만 받는다(HTML 오류 페이지는 실패로 본다)
-async function fetchJson(url, what) {
+// 시간 제한을 두고 JSON만 받는다(HTML 오류 페이지는 실패로 본다)
+async function fetchJson(url, what, init) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), WEATHER_TIMEOUT_MS);
   try {
-    const res = await fetch(url, { signal: ctl.signal });
-    if (!res.ok) throw new Error(`${what} 응답 오류 ${res.status}`);
-    return await res.json();
+    const res = await fetch(url, { ...init, signal: ctl.signal });
+    const body = await res.json().catch(() => null);
+    if (!res.ok && !body) throw new Error(`${what} 응답 오류 ${res.status}`);
+    return body;
   } finally {
     clearTimeout(timer);
   }
@@ -59,12 +43,12 @@ async function geocode(keyword) {
   return place;
 }
 
+// 중계 서버가 기상청에서 받아 화면 글({main, sub, record})로 돌려준다
 async function fetchWeather(place) {
-  const url = `https://api.open-meteo.com/v1/forecast?latitude=${place.lat}&longitude=${place.lon}`
-    + '&current=temperature_2m,weather_code&daily=precipitation_sum&past_days=1&forecast_days=1&timezone=Asia%2FSeoul';
-  const d = await fetchJson(url, '날씨');
-  const [yesterday, today] = d.daily.precipitation_sum;
-  return { temp: d.current.temperature_2m, code: d.current.weather_code, today, yesterday };
+  if (typeof PUSH_URL === 'undefined' || !PUSH_URL) throw new Error('중계 서버 주소 없음');
+  const d = await fetchJson(PUSH_URL + '/weather', '날씨', { method: 'POST', body: JSON.stringify({ code: state.code, lat: place.lat, lon: place.lon }) });
+  if (!d?.ok) throw new Error(`날씨 ${d?.error ?? '실패'} ${d?.message ?? ''}`);
+  return d;
 }
 
 function paintWeather(main, sub) {
@@ -96,8 +80,8 @@ async function refreshWeather() {
       weatherCache[keyword] = { at: Date.now(), data };
     }
     if (site !== state.site) return; // 그 사이 다른 현장을 골랐다
-    state.weather = { record: weatherLine(data.w) };
-    paintWeather(`${weatherText(data.w.code)} ${data.w.temp}°C`, `${data.place.label} · 오늘 강수 ${rain(data.w.today)} · 어제 강수 ${rain(data.w.yesterday)}`);
+    state.weather = { record: data.w.record };
+    paintWeather(data.w.main, `${data.place.label} · ${data.w.sub}`);
   } catch (err) {
     console.warn('날씨 조회 실패', err);   // 날씨는 덤: 사용자에게는 카드 안 안내만 보이고 입력은 그대로 된다
     if (site === state.site) paintWeather(`${keyword} 날씨`, '지금은 날씨를 불러오지 못했습니다. 눌러서 지역을 확인하세요.');
@@ -117,4 +101,4 @@ function pickPlace() {
 
 const weatherRecord = () => state.weather?.record ?? '';
 
-if (typeof module !== 'undefined') module.exports = { siteToPlace, weatherText, weatherLine, rain };
+if (typeof module !== 'undefined') module.exports = { siteToPlace };

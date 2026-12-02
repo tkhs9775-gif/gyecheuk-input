@@ -292,6 +292,9 @@ pub fn text_call(op: u32, args: &[String]) -> Option<Vec<String>> {
             let pins: Vec<(String, String)> = pins.chunks_exact(2).map(|p| (p[0].clone(), p[1].clone())).collect();
             Some(crate::voice::parse(said, active_type, has_active == "1", &pins).to_strings())
         }
+        // 현장 날씨(weather.rs): 8 = 관측소·날짜·격자 고르기, 9 = 기상청 응답 → 화면 글
+        (8, [lat, lon, now]) => crate::weather::plan(lat.parse().ok()?, lon.parse().ok()?, now.parse().ok()?),
+        (9, [asos, ncst, station, dist]) => Some(crate::weather::view(asos, ncst, station, dist)),
         _ => None,
     }
 }

@@ -17,6 +17,9 @@ pub mod gpssite;
 // 화면 전용(음성으로 말한 계측값 풀이) — ai.rs text_call 로 부르므로 같이 묶는다(Code.gs 작은 판에는 안 넣는다)
 #[cfg(feature = "ai")]
 pub mod voice;
+// 홈 화면 현장 날씨(기상청) — worker 가 text_call op 8·9 로 부른다
+#[cfg(feature = "ai")]
+pub mod weather;
 
 const WIN_RESERVED_NAMES: &[&str] = &[
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
