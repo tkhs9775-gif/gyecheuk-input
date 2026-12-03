@@ -972,6 +972,9 @@ select.near-site { width: 100%; max-width: 100%; }
 /* 주변 탭 직원 추천 맛집(2026-12-03) */
 .reco-pin { display: grid; place-items: center; background: #F2A900; color: #1F2937; border: 2px solid #fff; border-radius: 10px; box-shadow: 0 1px 4px rgba(0,0,0,.4); font-size: 13px; line-height: 1; }
 .reco-pin i { font: 700 10px/1 system-ui, sans-serif; font-style: normal; }
+/* 모범음식점(행정안전부 지정) 핀·표시 — 2026-12-03 */
+.mob-pin { display: grid; place-items: center; background: #0F7B5F; color: #fff; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 1px 4px rgba(0,0,0,.4); font: 800 12px/1 system-ui, sans-serif; }
+.mob-badge { display: inline-block; padding: 1px 6px; border-radius: 6px; background: #0F7B5F; color: #fff; font-size: 11px; font-weight: 800; vertical-align: 2px; }
 .reco-badge { display: inline-block; padding: 1px 6px; border-radius: 6px; background: #F2A900; color: #1F2937; font-size: 11px; font-weight: 800; vertical-align: 2px; }
 .reco-note { font-size: 13px; color: #374151; }
 .reco-note .linkish { border: 0; background: none; color: #C4161C; font-size: 12px; text-decoration: underline; padding: 0 4px; cursor: pointer; }

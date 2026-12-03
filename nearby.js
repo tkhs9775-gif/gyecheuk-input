@@ -18,9 +18,11 @@ const NEAR_WAIT_MS = 15000;
 const PK = { lat: 0, lng: 1, name: 2, se: 3, type: 4, addr: 5, fee: 6, basic: 7, add: 8, day: 9, hours: 10, spaces: 11, tel: 12, url: 13 };   // url 은 카카오 결과에만(화면에서 붙인다)
 // michelin.json 한 줄의 칸 순서(pc-app-rs/src/bin/michelin_data.rs 와 같아야 한다)
 const MK = { lat: 0, lng: 1, name: 2, star: 3, food: 4, addr: 5, tel: 6, url: 7, en: 8, green: 9 };
+// mobeom.json(행정안전부 모범음식점, 수도권) 한 줄의 칸 순서(pc-app-rs/src/bin/mobeom_data.rs 와 같아야 한다)
+const MOB = { lat: 0, lng: 1, name: 2, type: 3, menu: 4, addr: 5, tel: 6, since: 7 };
 const NEAR_PAIR_M = 30;   // 카카오 주차장과 공공자료 주차장이 이 거리 안이면 같은 곳으로 보고 요금을 붙인다
 
-const near = { map: null, layer: null, center: null, data: null, food: null, reco: null, recoHits: [], mode: 'park', seq: 0, vkey: '' };
+const near = { map: null, layer: null, center: null, data: null, food: null, mob: null, mobHits: [], reco: null, recoHits: [], mode: 'park', seq: 0, vkey: '' };
 const nearOnPc = () => !!window.pywebview?.api;
 const nearSites = () => (typeof state === 'undefined' ? [] : state.sites || state.config?.sites || []);
 const nearEl = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -176,6 +178,17 @@ async function nearFood() {
   return near.food;
 }
 
+// 모범음식점은 없어도 미쉐린·직원 추천은 보이게 빈 목록으로 넘어간다
+async function nearMobeom() {
+  if (near.mob) return near.mob;
+  try {
+    const res = await fetch('mobeom.json', { cache: 'no-cache' });
+    if (res.ok) near.mob = await res.json();
+  } catch { /* 아래 빈 목록 */ }
+  near.mob = near.mob || { rows: [] };
+  return near.mob;
+}
+
 // 블루리본·레드리본: 블루리본 사이트의 '내 주변' 지도로 넘긴다(목록을 모아 오지 않는다 — 블루리본 약관 제18조)
 function nearBluerUrl(c) {
   const q = new URLSearchParams({ query: '', isAround: 'true', searchMode: 'map', zone2Lat: String(c.lat), zone2Lng: String(c.lng), distance: String(NEAR_RADIUS.food) });
@@ -240,6 +253,20 @@ function nearFoodCard(c, r, m) {
     nearEl('div', { className: 'near-btns' },
       nearEl('a', { className: 'btn outline small', href: route, target: '_blank', rel: 'noopener', textContent: '🚶 길찾기(카카오맵)' }),
       r[MK.url] ? nearEl('a', { className: 'btn outline small', href: r[MK.url], target: '_blank', rel: 'noopener', textContent: '상세' }) : ''),
+  );
+}
+
+function nearMobCard(c, r, m) {
+  const route = nearRouteUrl(c, [r[MOB.lat], r[MOB.lng], r[MOB.name]]);
+  const kakao = `https://map.kakao.com/link/search/${encodeURIComponent(`${r[MOB.name]} ${String(r[MOB.addr]).split(' ').slice(1, 3).join(' ')}`)}`;
+  return nearEl('div', { className: 'near-card' },
+    nearEl('b', {}, nearEl('span', { className: 'mob-badge', textContent: '모범음식점' }), ` ${r[MOB.name]}`),
+    nearEl('div', { className: 'muted', textContent: [`${m}m`, r[MOB.type], r[MOB.menu]].filter(Boolean).join(' · ') }),
+    nearEl('div', { textContent: r[MOB.addr] || '' }),
+    r[MOB.tel] ? nearEl('div', { textContent: `☎ ${r[MOB.tel]}` }) : '',
+    nearEl('div', { className: 'near-btns' },
+      nearEl('a', { className: 'btn outline small', href: route, target: '_blank', rel: 'noopener', textContent: '🚶 길찾기(카카오맵)' }),
+      nearEl('a', { className: 'btn outline small', href: kakao, target: '_blank', rel: 'noopener', textContent: '상세' })),
   );
 }
 
@@ -359,13 +386,21 @@ function nearShowFood(c, hits) {
     li.addEventListener('click', (e) => { if (!e.target.closest('a,button')) { near.map.setView([g.lat, g.lng], 18); pin.openPopup(); } });
     list.append(li);
   }
+  for (const { i, m } of near.mobHits) {
+    const r = near.mob.rows[i];
+    const pin = L.marker([r[MOB.lat], r[MOB.lng]], { icon: L.divIcon({ className: 'mob-pin', html: '모', iconSize: [24, 24], iconAnchor: [12, 12] }) })
+      .bindPopup(() => nearMobCard(c, r, m)).addTo(near.layer);
+    const li = nearEl('li', {}, nearMobCard(c, r, m));
+    li.addEventListener('click', (e) => { if (!e.target.closest('a')) { near.map.setView([r[MOB.lat], r[MOB.lng]], 18); pin.openPopup(); } });
+    list.append(li);
+  }
   list.prepend(nearEl('li', { className: 'near-bluer-li' }, Object.assign(nearEl('button', { type: 'button', id: 'recoOpen', className: 'btn primary wide', textContent: '👍 우리 직원 맛집 추천하기' }), { onclick: () => nearRecoOpen() })));
   const bluer = nearEl('a', { className: 'btn outline wide near-bluer', href: nearBluerUrl(c), target: '_blank', rel: 'noopener' },
     nearEl('span', { className: 'ribbon blue' }), nearEl('span', { className: 'ribbon red' }), ' 블루리본·레드리본 이 근처 보기(블루리본 사이트)');
   list.append(nearEl('li', { className: 'near-bluer-li' }, bluer));
-  const recoN = near.recoHits.length;
-  nearMsg(`반경 ${NEAR_RADIUS.food}m 안 미쉐린 스타 ${hits.length}곳 · 직원 추천 ${recoN}곳` + (hits.length + recoN ? ' · 가까운 순' : ' · 블루리본·레드리본은 아래 버튼으로 보세요.'));
-  $('nearSrc').textContent = `자료: ${near.food.edition || '미쉐린 가이드'} 스타 레스토랑(발표 명단, 위치는 카카오 장소 검색). 빕 구르망은 전체 명단을 확인하지 못해 넣지 않았습니다. 블루리본·레드리본은 블루리본 사이트에서 봅니다.`;
+  const recoN = near.recoHits.length, mobN = near.mobHits.length;
+  nearMsg(`반경 ${NEAR_RADIUS.food}m 안 미쉐린 스타 ${hits.length}곳 · 직원 추천 ${recoN}곳 · 모범음식점 ${mobN}곳` + (hits.length + recoN + mobN ? ' · 가까운 순' : ' · 블루리본·레드리본은 아래 버튼으로 보세요.'));
+  $('nearSrc').textContent = `자료: ${near.food.edition || '미쉐린 가이드'} 스타 레스토랑(발표 명단, 위치는 카카오 장소 검색). 빕 구르망은 전체 명단을 확인하지 못해 넣지 않았습니다. 모범음식점: 행정안전부 모범음식점 정보(공공데이터포털${near.mob?.updated ? `, ${near.mob.updated} 받음` : ''}, 수도권·지정 중인 곳만). 블루리본·레드리본은 블루리본 사이트에서 봅니다.`;
 }
 
 const nearSeLabel = (r) => (r[PK.se] === '공영' ? '공영' : r[PK.se] === '민영' ? '민영' : '');
@@ -433,8 +468,9 @@ async function nearFind(center) {
     await nearEnsureLeaflet();
     const c = center || await nearPoint($('nearAddr').value.trim());
     if (near.mode === 'food') {
-      const [, reco] = await Promise.all([nearFood(), nearReco()]);
+      const [, reco] = await Promise.all([nearFood(), nearReco(), nearMobeom()]);
       const hits = await nearFilter(c, near.food.rows.map((r) => [r[MK.lat], r[MK.lng]]));
+      near.mobHits = near.mob.rows.length ? await nearFilter(c, near.mob.rows) : [];
       const groups = nearRecoGroups(reco);
       near.recoHits = (await nearFilter(c, groups.map((g) => [g.lat, g.lng]))).map(({ i, m }) => ({ g: groups[i], m }));
       if (seq !== near.seq) return;
