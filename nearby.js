@@ -18,7 +18,7 @@ const PK = { lat: 0, lng: 1, name: 2, se: 3, type: 4, addr: 5, fee: 6, basic: 7,
 const MK = { lat: 0, lng: 1, name: 2, star: 3, food: 4, addr: 5, tel: 6, url: 7, en: 8, green: 9 };
 const NEAR_PAIR_M = 30;   // 카카오 주차장과 공공자료 주차장이 이 거리 안이면 같은 곳으로 보고 요금을 붙인다
 
-const near = { map: null, layer: null, center: null, data: null, food: null, mode: 'park', seq: 0, vkey: '' };
+const near = { map: null, layer: null, center: null, data: null, food: null, reco: null, recoHits: [], mode: 'park', seq: 0, vkey: '' };
 const nearOnPc = () => !!window.pywebview?.api;
 const nearSites = () => (typeof state === 'undefined' ? [] : state.sites || state.config?.sites || []);
 const nearEl = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -142,6 +142,30 @@ async function nearParking() {
   return near.data;
 }
 
+// 서버(Code.gs) 부르기: 폰은 api(), PC 는 gas()
+const nearGas = (action, payload = {}) => (nearOnPc() ? gas(action, payload) : api(action, payload));
+const nearUser = () => (nearOnPc() ? '사무실(PC)' : ($('user')?.value || ''));
+
+// 직원 추천 맛집 전부(서버 시트 '맛집추천'). 못 받으면 빈 목록 — 미쉐린은 그대로 보인다
+async function nearReco(fresh = false) {
+  if (near.reco && !fresh) return near.reco;
+  try { near.reco = (await nearGas('food_list')).items || []; } catch { near.reco = near.reco || []; }
+  return near.reco;
+}
+
+// 가게 이름 → 카카오 음식점 후보(현장 근처 거리순)
+async function nearPlaceSearch(q, c) {
+  if (nearOnPc()) {
+    const res = await callBackend('kakao_place', q, c.lat, c.lng, state.code);
+    if (!res?.ok) throw new Error(res?.message || '가게를 찾지 못했습니다.');
+    return res.data;
+  }
+  const res = await fetch(PUSH_URL + '/bldg', { method: 'POST', body: JSON.stringify({ code: state.code, kind: 'place', query: q, lat: c.lat, lng: c.lng }), signal: AbortSignal.timeout?.(NEAR_WAIT_MS) });
+  const j = await res.json().catch(() => ({}));
+  if (!j.ok) throw new Error('가게 검색이 응답하지 않습니다. 잠시 후 다시 해 주세요.');
+  return j.data;
+}
+
 async function nearFood() {
   if (near.food) return near.food;
   const res = await fetch('michelin.json', { cache: 'no-cache' });
@@ -217,6 +241,103 @@ function nearFoodCard(c, r, m) {
   );
 }
 
+// 같은 가게(카카오ID, 없으면 이름) 추천을 한 묶음으로: 평균 별점·사람 수·한줄평들
+function nearRecoGroups(items) {
+  const by = new Map();
+  for (const it of items) {
+    const k = it.placeId || it.name;
+    if (!by.has(k)) by.set(k, { ...it, list: [] });
+    by.get(k).list.push(it);
+  }
+  return [...by.values()].map((g) => ({ ...g, avg: g.list.reduce((s, x) => s + x.stars, 0) / g.list.length }));
+}
+
+function nearRecoCard(c, g, m) {
+  const me = nearUser();
+  const route = nearRouteUrl(c, [g.lat, g.lng, g.name]);
+  const btn = (text, fn) => Object.assign(nearEl('button', { type: 'button', className: 'btn outline small', textContent: text }), { onclick: (e) => { e.stopPropagation(); fn(); } });
+  return nearEl('div', { className: 'near-card' },
+    nearEl('b', {}, nearEl('span', { className: 'reco-badge', textContent: '👍 직원 추천' }), ` ${g.name}`),
+    nearEl('div', { className: 'muted', textContent: [`${m}m`, g.food, `★ ${g.avg.toFixed(1)} (${g.list.length}명)`].filter(Boolean).join(' · ') }),
+    nearEl('div', { textContent: g.addr || '' }),
+    ...g.list.map((x) => nearEl('div', { className: 'reco-note' },
+      `${'★'.repeat(x.stars)} ${x.user}${x.note ? `: ${x.note}` : ''} `,
+      x.user === me ? Object.assign(nearEl('button', { type: 'button', className: 'linkish', textContent: '지우기' }), { onclick: (e) => { e.stopPropagation(); nearRecoDelete(x.id); } }) : '')),
+    nearEl('div', { className: 'near-btns' },
+      nearEl('a', { className: 'btn outline small', href: route, target: '_blank', rel: 'noopener', textContent: '🚶 길찾기(카카오맵)' }),
+      g.url ? nearEl('a', { className: 'btn outline small', href: g.url, target: '_blank', rel: 'noopener', textContent: '상세' }) : '',
+      btn('나도 평가', () => nearRecoOpen(g))),
+  );
+}
+
+async function nearRecoDelete(id) {
+  if (!confirm('내 평가를 지울까요?')) return;
+  try {
+    await nearGas('food_delete', { user: nearUser(), id });
+    await nearReco(true);
+    nearFind(near.center);
+  } catch (err) { nearMsg(err.message || '지우지 못했습니다.', true); }
+}
+
+// 추천하기 창: ① 가게 이름 검색 → 고르기 ② 별점·한줄평 → 저장. pick 을 주면 ①을 건너뛴다(나도 평가)
+function nearRecoOpen(pick = null) {
+  if (!near.center) { nearMsg('먼저 [🔎 찾기]로 현장을 정해 주세요.', true); return; }
+  if (!nearUser()) { nearMsg('홈에서 측정자를 먼저 골라 주세요.', true); return; }
+  let chosen = pick ? { name: pick.name, lat: pick.lat, lng: pick.lng, addr: pick.addr, food: pick.food, placeId: pick.placeId, url: pick.url } : null;
+  let stars = 0;
+  const dlg = nearEl('dialog', { className: 'reco-dialog', id: 'recoDialog' });
+  const q = nearEl('input', { type: 'search', id: 'recoQuery', placeholder: '가게 이름 (예: 칼국수, ○○식당)', enterkeyhint: 'search' });
+  const results = nearEl('ul', { className: 'reco-results', id: 'recoResults' });
+  const pickedLine = nearEl('p', { className: 'muted' });
+  const starRow = nearEl('div', { className: 'reco-stars', role: 'radiogroup' });
+  const note = nearEl('textarea', { id: 'recoNote', rows: 2, maxLength: 200, placeholder: '한줄평 (선택) 예: 점심 빨리 나옴, 국물 진함' });
+  const msg = nearEl('p', { className: 'muted', role: 'status' });
+  const save = nearEl('button', { type: 'button', id: 'recoSave', className: 'btn primary', textContent: '저장', disabled: true });
+  const ready = () => { save.disabled = !(chosen && stars); pickedLine.textContent = chosen ? `고른 가게: ${chosen.name} · ${chosen.addr || ''}` : '가게를 검색해서 골라 주세요.'; };
+  for (let n = 1; n <= 5; n++) {
+    const b = nearEl('button', { type: 'button', textContent: '★' });
+    b.setAttribute('aria-label', `${n}점`);
+    b.onclick = () => { stars = n; [...starRow.children].forEach((x, i) => x.classList.toggle('on', i < n)); ready(); };
+    starRow.append(b);
+  }
+  const search = async () => {
+    const text = q.value.trim();
+    if (!text) return;
+    msg.textContent = '찾는 중…';
+    try {
+      const list = await nearPlaceSearch(text, near.center);
+      results.replaceChildren(...list.map((p) => {
+        const li = nearEl('li', {}, nearEl('b', { textContent: p.name }), nearEl('span', { className: 'muted', textContent: ` ${p.food || ''} · ${p.dist}m · ${p.addr}` }));
+        li.onclick = () => { chosen = { name: p.name, lat: p.lat, lng: p.lng, addr: p.addr, food: p.food, placeId: p.id, url: p.url }; [...results.children].forEach((x) => x.classList.toggle('on', x === li)); ready(); };
+        return li;
+      }));
+      msg.textContent = list.length ? '가게를 눌러 고르세요.' : '찾는 가게가 없습니다. 이름을 바꿔 보세요.';
+    } catch (err) { msg.textContent = err.message; }
+  };
+  q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); search(); } });
+  save.onclick = async () => {
+    save.disabled = true;
+    msg.textContent = '저장 중…';
+    try {
+      await nearGas('food_save', { user: nearUser(), food: { ...chosen, stars, note: note.value.trim(), clientId: crypto.randomUUID() } });
+      dlg.close();
+      await nearReco(true);
+      nearFind(near.center);
+    } catch (err) { msg.textContent = err.message || '저장하지 못했습니다.'; save.disabled = false; }
+  };
+  const close = nearEl('button', { type: 'button', className: 'btn outline', textContent: '닫기', onclick: () => dlg.close() });
+  dlg.append(nearEl('div', { className: 'reco-body' },
+    nearEl('h2', { textContent: pick ? `👍 ${pick.name} 평가` : '👍 맛집 추천하기' }),
+    pick ? '' : nearEl('div', { className: 'row' }, q, nearEl('button', { type: 'button', id: 'recoSearch', className: 'btn outline', textContent: '검색', onclick: search })),
+    pick ? '' : results, pickedLine, nearEl('div', { className: 'label', textContent: '별점' }), starRow, note, msg,
+    nearEl('div', { className: 'row near-actions' }, close, save)));
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  ready();
+  dlg.showModal();
+  if (!pick) q.focus();
+}
+
 function nearShowFood(c, hits) {
   const rows = near.food.rows;
   const list = $('nearList');
@@ -229,10 +350,19 @@ function nearShowFood(c, hits) {
     li.addEventListener('click', (e) => { if (!e.target.closest('a')) { near.map.setView([r[MK.lat], r[MK.lng]], 18); pin.openPopup(); } });
     list.append(li);
   }
+  for (const { g, m } of near.recoHits) {
+    const pin = L.marker([g.lat, g.lng], { icon: L.divIcon({ className: 'reco-pin', html: `👍<i>${g.avg.toFixed(1)}</i>`, iconSize: [40, 30], iconAnchor: [20, 15] }) })
+      .bindPopup(() => nearRecoCard(c, g, m)).addTo(near.layer);
+    const li = nearEl('li', {}, nearRecoCard(c, g, m));
+    li.addEventListener('click', (e) => { if (!e.target.closest('a,button')) { near.map.setView([g.lat, g.lng], 18); pin.openPopup(); } });
+    list.append(li);
+  }
+  list.prepend(nearEl('li', { className: 'near-bluer-li' }, Object.assign(nearEl('button', { type: 'button', id: 'recoOpen', className: 'btn primary wide', textContent: '👍 우리 직원 맛집 추천하기' }), { onclick: () => nearRecoOpen() })));
   const bluer = nearEl('a', { className: 'btn outline wide near-bluer', href: nearBluerUrl(c), target: '_blank', rel: 'noopener' },
     nearEl('span', { className: 'ribbon blue' }), nearEl('span', { className: 'ribbon red' }), ' 블루리본·레드리본 이 근처 보기(블루리본 사이트)');
   list.append(nearEl('li', { className: 'near-bluer-li' }, bluer));
-  nearMsg(hits.length ? `반경 ${NEAR_RADIUS_M}m 안 미쉐린 스타 ${hits.length}곳 · 가까운 순` : `반경 ${NEAR_RADIUS_M}m 안에 미쉐린 스타 식당이 없습니다. 블루리본·레드리본은 아래 버튼으로 보세요.`);
+  const recoN = near.recoHits.length;
+  nearMsg(`반경 ${NEAR_RADIUS_M}m 안 미쉐린 스타 ${hits.length}곳 · 직원 추천 ${recoN}곳` + (hits.length + recoN ? ' · 가까운 순' : ' · 블루리본·레드리본은 아래 버튼으로 보세요.'));
   $('nearSrc').textContent = `자료: ${near.food.edition || '미쉐린 가이드'} 스타 레스토랑(발표 명단, 위치는 카카오 장소 검색). 빕 구르망은 전체 명단을 확인하지 못해 넣지 않았습니다. 블루리본·레드리본은 블루리본 사이트에서 봅니다.`;
 }
 
@@ -301,8 +431,10 @@ async function nearFind(center) {
     await nearEnsureLeaflet();
     const c = center || await nearPoint($('nearAddr').value.trim());
     if (near.mode === 'food') {
-      await nearFood();
+      const [, reco] = await Promise.all([nearFood(), nearReco()]);
       const hits = await nearFilter(c, near.food.rows.map((r) => [r[MK.lat], r[MK.lng]]));
+      const groups = nearRecoGroups(reco);
+      near.recoHits = (await nearFilter(c, groups.map((g) => [g.lat, g.lng]))).map(({ i, m }) => ({ g: groups[i], m }));
       if (seq !== near.seq) return;
       near.center = c;
       nearMap(c);
@@ -351,5 +483,9 @@ for (const b of document.querySelectorAll('#nearMode button')) {
 }
 
 window.renderNearTab = renderNearTab;
-// 서버 응답이 빨라 app.js 가 이 파일보다 먼저 #near 를 열었으면(그땐 renderNearTab 이 없었다) 여기서 그린다
-if (!nearOnPc() && typeof state !== 'undefined' && state.ready && location.hash === '#near') renderNearTab();
+// 폰: #near 화면이 보이게 될 때마다 그린다(app.js route 와 이 파일 읽는 순서·설정 받는 때에 상관없이. 2026-12-03 시험에서 6번 중 1번 현장 목록이 비던 문제)
+if (!nearOnPc() && $('near')) {
+  const shown = () => !$('near').classList.contains('hidden');
+  new MutationObserver(() => { if (shown() && !$('nearSite').options.length) renderNearTab(); }).observe($('near'), { attributes: true, attributeFilter: ['class'] });
+  if (shown()) renderNearTab();
+}

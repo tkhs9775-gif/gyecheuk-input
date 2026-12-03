@@ -968,3 +968,21 @@ select.near-site { width: 100%; max-width: 100%; }
 .ribbon { width: 12px; height: 18px; display: inline-block; clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%); }
 .ribbon.blue { background: #1F5FBF; }
 .ribbon.red { background: #D7262C; }
+
+/* 주변 탭 직원 추천 맛집(2026-12-03) */
+.reco-pin { display: grid; place-items: center; background: #F2A900; color: #1F2937; border: 2px solid #fff; border-radius: 10px; box-shadow: 0 1px 4px rgba(0,0,0,.4); font-size: 13px; line-height: 1; }
+.reco-pin i { font: 700 10px/1 system-ui, sans-serif; font-style: normal; }
+.reco-badge { display: inline-block; padding: 1px 6px; border-radius: 6px; background: #F2A900; color: #1F2937; font-size: 11px; font-weight: 800; vertical-align: 2px; }
+.reco-note { font-size: 13px; color: #374151; }
+.reco-note .linkish { border: 0; background: none; color: #C4161C; font-size: 12px; text-decoration: underline; padding: 0 4px; cursor: pointer; }
+.reco-body { display: grid; gap: 10px; padding: 20px; }
+.reco-body h2 { margin: 0; font-size: 18px; }
+.reco-body input[type=search], .reco-body textarea { width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid #C5CFDF; border-radius: 12px; font: inherit; }
+.reco-body .row input { flex: 1; }
+.reco-results { list-style: none; margin: 0; padding: 0; max-height: 40vh; overflow: auto; display: grid; gap: 4px; }
+.reco-results li { padding: 8px 10px; border: 1px solid #E3E8F1; border-radius: 10px; cursor: pointer; font-size: 14px; }
+.reco-results li.on { border-color: #1E5AA8; background: #EAF1FB; }
+.reco-stars { display: flex; gap: 6px; }
+.reco-stars button { width: 44px; height: 44px; border: 1px solid #E3E8F1; border-radius: 12px; background: #fff; font-size: 22px; color: #C5CFDF; cursor: pointer; }
+.reco-stars button.on { color: #F2A900; border-color: #F2A900; }
+.reco-body .near-actions .btn { flex: 1; }
