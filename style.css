@@ -956,3 +956,15 @@ select.near-site { width: 100%; max-width: 100%; }
 .near-pin.etc { background: #0E8A6B; }
 .near-btns { display: flex; gap: 8px; flex-wrap: wrap; }
 .near-btns .btn { flex: 0 0 auto; width: auto; white-space: nowrap; }
+
+/* 주변 탭 맛집(2026-12-03): 미쉐린 핀·뱃지, 블루리본·레드리본 버튼 */
+.near-mode { margin-top: 12px; }
+.mich-pin { display: grid; place-items: center; background: #C4161C; color: #fff; border: 2px solid #fff; border-radius: 10px; box-shadow: 0 1px 4px rgba(0,0,0,.4); line-height: 1; }
+.mich-pin b { font: 800 13px/1 system-ui, sans-serif; }
+.mich-pin i { font: normal 9px/1 system-ui, sans-serif; letter-spacing: -1px; }
+.mich-badge { display: inline-block; padding: 1px 6px; border-radius: 6px; background: #C4161C; color: #fff; font-size: 11px; font-weight: 800; vertical-align: 2px; }
+.near-bluer { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 48px; height: auto; text-decoration: none; }
+.near-bluer-li { cursor: default; }
+.ribbon { width: 12px; height: 18px; display: inline-block; clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%); }
+.ribbon.blue { background: #1F5FBF; }
+.ribbon.red { background: #D7262C; }

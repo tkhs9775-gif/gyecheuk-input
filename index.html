@@ -9,9 +9,9 @@
 <link rel="icon" href="data:,">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="manifest" href="manifest.json">
-<link rel="stylesheet" href="style.css?v=135">
-<link rel="stylesheet" href="theme.css?v=135">
-<link rel="stylesheet" href="brand.css?v=135">
+<link rel="stylesheet" href="style.css?v=136">
+<link rel="stylesheet" href="theme.css?v=136">
+<link rel="stylesheet" href="brand.css?v=136">
 <script>
 // 블랙 테마는 화면이 그려지기 전에 정해야 흰 화면이 번쩍이지 않는다: Pro 앱이거나 정보 탭에서 고른 값(theme)이 dark 면 <html data-theme="dark"> (theme.css 가 그 아래에서만 색을 바꾼다)
 (function () {
@@ -863,12 +863,16 @@
   <div class="bar-top tab-head">
     <img class="brand-mark" src="mark.png" alt="" aria-hidden="true">
     <div class="hero-title"><span class="kicker">KIEUM E&amp;C</span><h1 class="title">현장 주변</h1></div>
-    <p class="muted">현장에서 500m 안 주차장(공영·민영)을 지도와 목록으로 봅니다. 핀을 누르면 요금과 길찾기가 나옵니다.</p>
+    <p class="muted">현장에서 500m 안 주차장과 맛집(미쉐린·블루리본·레드리본)을 지도와 목록으로 봅니다. 핀을 누르면 정보와 길찾기가 나옵니다.</p>
   </div>
   <label class="field"><span class="label">현장</span><select id="nearSite" class="pill near-site" aria-label="현장"></select></label>
   <label class="field"><span class="label">현장 주소 (지번까지, 고치면 이 현장에 기억)</span><input id="nearAddr" type="text" placeholder="예: 강남구 청담동 59" autocomplete="off" enterkeyhint="search"></label>
+  <nav id="nearMode" class="seg near-mode" aria-label="찾을 것">
+    <button type="button" data-mode="park" aria-pressed="true">🅿️ 주차장</button>
+    <button type="button" data-mode="food" aria-pressed="false">🍽 맛집</button>
+  </nav>
   <div class="row near-actions">
-    <button id="nearFind" type="button" class="btn primary grow">🅿️ 주차장 찾기</button>
+    <button id="nearFind" type="button" class="btn primary grow">🔎 찾기</button>
     <button id="nearHere" type="button" class="btn outline">📍 내 위치에서</button>
   </div>
   <p id="nearMsg" class="muted" role="status"></p>
@@ -950,36 +954,36 @@
   </a>
 </nav>
 
-<script src="config.js?v=135"></script>
-<script src="rust-core.js?v=135"></script>
-<script src="errlog.js?v=135"></script>
-<script src="weather.js?v=135"></script>
-<script src="entries.js?v=135"></script>
-<script src="push.js?v=135"></script>
-<script src="outbox.js?v=135"></script>
-<script src="phonecopy.js?v=135"></script>
-<script src="pinhistory.js?v=135"></script>
-<script src="perf.js?v=135"></script>
-<script src="search.js?v=135"></script>
-<script src="busy.js?v=135"></script>
-<script src="sitesort.js?v=135"></script>
-<script src="drawing.js?v=135"></script>
-<script src="voice.js?v=135"></script>
-<script src="cad-engine.js?v=135"></script>
-<script src="cad.js?v=135"></script>
-<script src="cadfiles.js?v=135"></script>
-<script src="gps.js?v=135"></script>
-<script src="gallery.js?v=135"></script>
-<script src="camera.js?v=135"></script>
-<script src="app.js?v=135"></script>
-<script src="ocr-kit.js?v=135"></script>
-<script src="schedule-parse.js?v=135"></script>
-<script src="schedule.js?v=135"></script>
-<script src="card-enhance.js?v=135"></script>
-<script src="card-crop.js?v=135"></script>
-<script src="card-detect.js?v=135"></script>
-<script src="card-live.js?v=135"></script>
-<script src="contacts.js?v=135"></script>
-<script src="nearby.js?v=135"></script>
+<script src="config.js?v=136"></script>
+<script src="rust-core.js?v=136"></script>
+<script src="errlog.js?v=136"></script>
+<script src="weather.js?v=136"></script>
+<script src="entries.js?v=136"></script>
+<script src="push.js?v=136"></script>
+<script src="outbox.js?v=136"></script>
+<script src="phonecopy.js?v=136"></script>
+<script src="pinhistory.js?v=136"></script>
+<script src="perf.js?v=136"></script>
+<script src="search.js?v=136"></script>
+<script src="busy.js?v=136"></script>
+<script src="sitesort.js?v=136"></script>
+<script src="drawing.js?v=136"></script>
+<script src="voice.js?v=136"></script>
+<script src="cad-engine.js?v=136"></script>
+<script src="cad.js?v=136"></script>
+<script src="cadfiles.js?v=136"></script>
+<script src="gps.js?v=136"></script>
+<script src="gallery.js?v=136"></script>
+<script src="camera.js?v=136"></script>
+<script src="app.js?v=136"></script>
+<script src="ocr-kit.js?v=136"></script>
+<script src="schedule-parse.js?v=136"></script>
+<script src="schedule.js?v=136"></script>
+<script src="card-enhance.js?v=136"></script>
+<script src="card-crop.js?v=136"></script>
+<script src="card-detect.js?v=136"></script>
+<script src="card-live.js?v=136"></script>
+<script src="contacts.js?v=136"></script>
+<script src="nearby.js?v=136"></script>
 </body>
 </html>

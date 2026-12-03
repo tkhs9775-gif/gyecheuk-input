@@ -14,9 +14,11 @@ const NEAR_LEAFLET_CSS_SRI = 'sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY
 const NEAR_WAIT_MS = 15000;
 // parking.json 한 줄의 칸 순서(만드는 프로그램 pc-app-rs/src/bin/parking_data.rs 와 같아야 한다)
 const PK = { lat: 0, lng: 1, name: 2, se: 3, type: 4, addr: 5, fee: 6, basic: 7, add: 8, day: 9, hours: 10, spaces: 11, tel: 12, url: 13 };   // url 은 카카오 결과에만(화면에서 붙인다)
+// michelin.json 한 줄의 칸 순서(pc-app-rs/src/bin/michelin_data.rs 와 같아야 한다)
+const MK = { lat: 0, lng: 1, name: 2, star: 3, food: 4, addr: 5, tel: 6, url: 7, en: 8, green: 9 };
 const NEAR_PAIR_M = 30;   // 카카오 주차장과 공공자료 주차장이 이 거리 안이면 같은 곳으로 보고 요금을 붙인다
 
-const near = { map: null, layer: null, center: null, data: null, seq: 0, vkey: '' };
+const near = { map: null, layer: null, center: null, data: null, food: null, mode: 'park', seq: 0, vkey: '' };
 const nearOnPc = () => !!window.pywebview?.api;
 const nearSites = () => (typeof state === 'undefined' ? [] : state.sites || state.config?.sites || []);
 const nearEl = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -140,6 +142,20 @@ async function nearParking() {
   return near.data;
 }
 
+async function nearFood() {
+  if (near.food) return near.food;
+  const res = await fetch('michelin.json', { cache: 'no-cache' });
+  if (!res.ok) throw new Error('맛집 자료가 아직 없습니다.');
+  near.food = await res.json();
+  return near.food;
+}
+
+// 블루리본·레드리본: 블루리본 사이트의 '내 주변' 지도로 넘긴다(목록을 모아 오지 않는다 — 블루리본 약관 제18조)
+function nearBluerUrl(c) {
+  const q = new URLSearchParams({ query: '', isAround: 'true', searchMode: 'map', zone2Lat: String(c.lat), zone2Lng: String(c.lng), distance: String(NEAR_RADIUS_M) });
+  return `https://www.bluer.co.kr/search?${q}`;
+}
+
 // ---------- 화면 ----------
 
 async function renderNearTab() {
@@ -184,6 +200,40 @@ function nearFee(r) {
 function nearRouteUrl(c, r) {
   const enc = (s) => encodeURIComponent(String(s).replace(/[,/]/g, ' '));
   return `https://map.kakao.com/link/by/walk/${enc('현장')},${c.lat},${c.lng}/${enc(r[PK.name])},${r[PK.lat]},${r[PK.lng]}`;
+}
+
+const nearStars = (r) => '★'.repeat(Number(r[MK.star]) || 0);
+
+function nearFoodCard(c, r, m) {
+  const route = nearRouteUrl(c, [r[MK.lat], r[MK.lng], r[MK.name]]);
+  return nearEl('div', { className: 'near-card' },
+    nearEl('b', {}, nearEl('span', { className: 'mich-badge', textContent: `MICHELIN ${nearStars(r)}` }), ` ${r[MK.name]}`),
+    nearEl('div', { className: 'muted', textContent: [`${m}m`, r[MK.food], `미쉐린 ${r[MK.star]}스타`, r[MK.green] ? '그린 스타' : ''].filter(Boolean).join(' · ') }),
+    nearEl('div', { textContent: r[MK.addr] || '' }),
+    r[MK.tel] ? nearEl('div', { textContent: `☎ ${r[MK.tel]}` }) : '',
+    nearEl('div', { className: 'near-btns' },
+      nearEl('a', { className: 'btn outline small', href: route, target: '_blank', rel: 'noopener', textContent: '🚶 길찾기(카카오맵)' }),
+      r[MK.url] ? nearEl('a', { className: 'btn outline small', href: r[MK.url], target: '_blank', rel: 'noopener', textContent: '상세' }) : ''),
+  );
+}
+
+function nearShowFood(c, hits) {
+  const rows = near.food.rows;
+  const list = $('nearList');
+  list.replaceChildren();
+  for (const { i, m } of hits) {
+    const r = rows[i];
+    const pin = L.marker([r[MK.lat], r[MK.lng]], { icon: L.divIcon({ className: 'mich-pin', html: `<b>M</b><i>${nearStars(r)}</i>`, iconSize: [40, 34], iconAnchor: [20, 17] }) })
+      .bindPopup(() => nearFoodCard(c, r, m)).addTo(near.layer);
+    const li = nearEl('li', {}, nearFoodCard(c, r, m));
+    li.addEventListener('click', (e) => { if (!e.target.closest('a')) { near.map.setView([r[MK.lat], r[MK.lng]], 18); pin.openPopup(); } });
+    list.append(li);
+  }
+  const bluer = nearEl('a', { className: 'btn outline wide near-bluer', href: nearBluerUrl(c), target: '_blank', rel: 'noopener' },
+    nearEl('span', { className: 'ribbon blue' }), nearEl('span', { className: 'ribbon red' }), ' 블루리본·레드리본 이 근처 보기(블루리본 사이트)');
+  list.append(nearEl('li', { className: 'near-bluer-li' }, bluer));
+  nearMsg(hits.length ? `반경 ${NEAR_RADIUS_M}m 안 미쉐린 스타 ${hits.length}곳 · 가까운 순` : `반경 ${NEAR_RADIUS_M}m 안에 미쉐린 스타 식당이 없습니다. 블루리본·레드리본은 아래 버튼으로 보세요.`);
+  $('nearSrc').textContent = `자료: ${near.food.edition || '미쉐린 가이드'} 스타 레스토랑(발표 명단, 위치는 카카오 장소 검색). 빕 구르망은 전체 명단을 확인하지 못해 넣지 않았습니다. 블루리본·레드리본은 블루리본 사이트에서 봅니다.`;
 }
 
 const nearSeLabel = (r) => (r[PK.se] === '공영' ? '공영' : r[PK.se] === '민영' ? '민영' : '');
@@ -250,6 +300,15 @@ async function nearFind(center) {
   try {
     await nearEnsureLeaflet();
     const c = center || await nearPoint($('nearAddr').value.trim());
+    if (near.mode === 'food') {
+      await nearFood();
+      const hits = await nearFilter(c, near.food.rows.map((r) => [r[MK.lat], r[MK.lng]]));
+      if (seq !== near.seq) return;
+      near.center = c;
+      nearMap(c);
+      nearShowFood(c, hits);
+      return;
+    }
     await nearParking();
     const [pubHits, kakao] = await Promise.all([nearFilter(c, near.data.rows), nearKakao(c)]);
     const items = await nearMerge(c, kakao, pubHits);
@@ -280,7 +339,16 @@ $('nearHere')?.addEventListener('click', () => {
   );
 });
 
-$('nearSite')?.addEventListener('change', () => { nearFillAddress(); });
+$('nearSite')?.addEventListener('change', () => { near.center = null; nearFillAddress(); });
+
+// [🅿️ 주차장 | 🍽 맛집] 바꾸기: 이미 찾은 곳이 있으면 같은 자리에서 다시 찾는다
+for (const b of document.querySelectorAll('#nearMode button')) {
+  b.addEventListener('click', () => {
+    near.mode = b.dataset.mode;
+    for (const x of document.querySelectorAll('#nearMode button')) x.setAttribute('aria-pressed', String(x === b));
+    if (near.center) nearFind(near.center);
+  });
+}
 
 window.renderNearTab = renderNearTab;
 // 서버 응답이 빨라 app.js 가 이 파일보다 먼저 #near 를 열었으면(그땐 renderNearTab 이 없었다) 여기서 그린다
