@@ -989,3 +989,14 @@ select.near-site { width: 100%; max-width: 100%; }
 .reco-stars button { width: 44px; height: 44px; border: 1px solid #E3E8F1; border-radius: 12px; background: #fff; font-size: 22px; color: #C5CFDF; cursor: pointer; }
 .reco-stars button.on { color: #F2A900; border-color: #F2A900; }
 .reco-body .near-actions .btn { flex: 1; }
+
+/* 빕 구르망·리본 스티커(2026-12-03) */
+.reco-ribbons { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.reco-ribbons .label { width: 100%; }
+.reco-rb { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; border: 1px solid #E3E8F1; border-radius: 12px; background: #fff; font: inherit; cursor: pointer; }
+.reco-rb[aria-pressed="true"] { border-color: #1E5AA8; background: #EAF1FB; font-weight: 700; }
+.near-card b .ribbon { margin-left: 4px; vertical-align: -3px; }
+.reco-pin s.ribbon { width: 8px; height: 12px; position: absolute; top: -6px; }
+.reco-pin s.ribbon.blue { left: 2px; }
+.reco-pin s.ribbon.red { right: 2px; }
+.reco-pin { position: relative; }

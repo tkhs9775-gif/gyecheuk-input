@@ -242,12 +242,13 @@ function nearRouteUrl(c, r) {
 }
 
 const nearStars = (r) => '★'.repeat(Number(r[MK.star]) || 0);
+const nearIsBib = (r) => Number(r[MK.star]) === 0;   // 빕 구르망(michelin_data.rs 에서 B → 0)
 
 function nearFoodCard(c, r, m) {
   const route = nearRouteUrl(c, [r[MK.lat], r[MK.lng], r[MK.name]]);
   return nearEl('div', { className: 'near-card' },
-    nearEl('b', {}, nearEl('span', { className: 'mich-badge', textContent: `MICHELIN ${nearStars(r)}` }), ` ${r[MK.name]}`),
-    nearEl('div', { className: 'muted', textContent: [`${m}m`, r[MK.food], `미쉐린 ${r[MK.star]}스타`, r[MK.green] ? '그린 스타' : ''].filter(Boolean).join(' · ') }),
+    nearEl('b', {}, nearEl('span', { className: 'mich-badge', textContent: nearIsBib(r) ? 'MICHELIN 빕 구르망' : `MICHELIN ${nearStars(r)}` }), ` ${r[MK.name]}`),
+    nearEl('div', { className: 'muted', textContent: [`${m}m`, r[MK.food], nearIsBib(r) ? '빕 구르망(가성비)' : `미쉐린 ${r[MK.star]}스타`, r[MK.green] ? '그린 스타' : ''].filter(Boolean).join(' · ') }),
     nearEl('div', { textContent: r[MK.addr] || '' }),
     r[MK.tel] ? nearEl('div', { textContent: `☎ ${r[MK.tel]}` }) : '',
     nearEl('div', { className: 'near-btns' },
@@ -278,7 +279,8 @@ function nearRecoGroups(items) {
     if (!by.has(k)) by.set(k, { ...it, list: [] });
     by.get(k).list.push(it);
   }
-  return [...by.values()].map((g) => ({ ...g, avg: g.list.reduce((s, x) => s + x.stars, 0) / g.list.length }));
+  const has = (g, k) => g.list.some((x) => x.ribbon === k || x.ribbon === 'both');
+  return [...by.values()].map((g) => ({ ...g, avg: g.list.reduce((s, x) => s + x.stars, 0) / g.list.length, blue: has(g, 'blue'), red: has(g, 'red') }));
 }
 
 function nearRecoCard(c, g, m) {
@@ -286,7 +288,8 @@ function nearRecoCard(c, g, m) {
   const route = nearRouteUrl(c, [g.lat, g.lng, g.name]);
   const btn = (text, fn) => Object.assign(nearEl('button', { type: 'button', className: 'btn outline small', textContent: text }), { onclick: (e) => { e.stopPropagation(); fn(); } });
   return nearEl('div', { className: 'near-card' },
-    nearEl('b', {}, nearEl('span', { className: 'reco-badge', textContent: '👍 직원 추천' }), ` ${g.name}`),
+    nearEl('b', {}, nearEl('span', { className: 'reco-badge', textContent: '👍 직원 추천' }), g.blue ? nearEl('span', { className: 'ribbon blue', title: '블루리본 스티커(직원 확인)' }) : '', g.red ? nearEl('span', { className: 'ribbon red', title: '레드리본 스티커(직원 확인)' }) : '', ` ${g.name}`),
+    g.blue || g.red ? nearEl('div', { className: 'muted', textContent: `🎀 ${[g.blue ? '블루리본' : '', g.red ? '레드리본' : ''].filter(Boolean).join('·')} 스티커 있음(직원이 가게에서 확인)` }) : '',
     nearEl('div', { className: 'muted', textContent: [`${m}m`, g.food, `★ ${g.avg.toFixed(1)} (${g.list.length}명)`].filter(Boolean).join(' · ') }),
     nearEl('div', { textContent: g.addr || '' }),
     ...g.list.map((x) => nearEl('div', { className: 'reco-note' },
@@ -313,7 +316,7 @@ function nearRecoOpen(pick = null) {
   if (!near.center) { nearMsg('먼저 [🔎 찾기]로 현장을 정해 주세요.', true); return; }
   if (!nearUser()) { nearMsg('홈에서 측정자를 먼저 골라 주세요.', true); return; }
   let chosen = pick ? { name: pick.name, lat: pick.lat, lng: pick.lng, addr: pick.addr, food: pick.food, placeId: pick.placeId, url: pick.url } : null;
-  let stars = 0;
+  let stars = 0, ribbon = '';
   const dlg = nearEl('dialog', { className: 'reco-dialog', id: 'recoDialog' });
   const q = nearEl('input', { type: 'search', id: 'recoQuery', placeholder: '가게 이름 (예: 칼국수, ○○식당)', enterkeyhint: 'search' });
   const results = nearEl('ul', { className: 'reco-results', id: 'recoResults' });
@@ -322,6 +325,18 @@ function nearRecoOpen(pick = null) {
   const note = nearEl('textarea', { id: 'recoNote', rows: 2, maxLength: 200, placeholder: '한줄평 (선택) 예: 점심 빨리 나옴, 국물 진함' });
   const msg = nearEl('p', { className: 'muted', role: 'status' });
   const save = nearEl('button', { type: 'button', id: 'recoSave', className: 'btn primary', textContent: '저장', disabled: true });
+  // 🎀 가게 문·벽에 붙은 리본 스티커를 직원이 직접 봤을 때만(블루리본 목록을 가져오지 않는다)
+  const ribbonRow = nearEl('div', { className: 'reco-ribbons' }, nearEl('span', { className: 'label', textContent: '🎀 가게에 리본 스티커가 있었나요? (직접 본 것만)' }));
+  for (const [k, text] of [['blue', '블루리본'], ['red', '레드리본']]) {
+    const b = nearEl('button', { type: 'button', className: 'reco-rb', id: `recoRibbon_${k}` }, nearEl('span', { className: `ribbon ${k}` }), ` ${text}`);
+    b.setAttribute('aria-pressed', 'false');
+    b.onclick = () => {
+      b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true'));
+      const on = (id) => ribbonRow.querySelector(`#recoRibbon_${id}`).getAttribute('aria-pressed') === 'true';
+      ribbon = on('blue') && on('red') ? 'both' : on('blue') ? 'blue' : on('red') ? 'red' : '';
+    };
+    ribbonRow.append(b);
+  }
   const ready = () => { save.disabled = !(chosen && stars); pickedLine.textContent = chosen ? `고른 가게: ${chosen.name} · ${chosen.addr || ''}` : '가게를 검색해서 골라 주세요.'; };
   for (let n = 1; n <= 5; n++) {
     const b = nearEl('button', { type: 'button', textContent: '★' });
@@ -348,7 +363,7 @@ function nearRecoOpen(pick = null) {
     save.disabled = true;
     msg.textContent = '저장 중…';
     try {
-      await nearGas('food_save', { user: nearUser(), food: { ...chosen, stars, note: note.value.trim(), clientId: crypto.randomUUID() } });
+      await nearGas('food_save', { user: nearUser(), food: { ...chosen, stars, ribbon, note: note.value.trim(), clientId: crypto.randomUUID() } });
       dlg.close();
       await nearReco(true);
       nearFind(near.center);
@@ -358,7 +373,7 @@ function nearRecoOpen(pick = null) {
   dlg.append(nearEl('div', { className: 'reco-body' },
     nearEl('h2', { textContent: pick ? `👍 ${pick.name} 평가` : '👍 맛집 추천하기' }),
     pick ? '' : nearEl('div', { className: 'row' }, q, nearEl('button', { type: 'button', id: 'recoSearch', className: 'btn outline', textContent: '검색', onclick: search })),
-    pick ? '' : results, pickedLine, nearEl('div', { className: 'label', textContent: '별점' }), starRow, note, msg,
+    pick ? '' : results, pickedLine, nearEl('div', { className: 'label', textContent: '별점' }), starRow, ribbonRow, note, msg,
     nearEl('div', { className: 'row near-actions' }, close, save)));
   dlg.addEventListener('close', () => dlg.remove());
   document.body.append(dlg);
@@ -373,14 +388,14 @@ function nearShowFood(c, hits) {
   list.replaceChildren();
   for (const { i, m } of hits) {
     const r = rows[i];
-    const pin = L.marker([r[MK.lat], r[MK.lng]], { icon: L.divIcon({ className: 'mich-pin', html: `<b>M</b><i>${nearStars(r)}</i>`, iconSize: [40, 34], iconAnchor: [20, 17] }) })
+    const pin = L.marker([r[MK.lat], r[MK.lng]], { icon: L.divIcon({ className: 'mich-pin', html: nearIsBib(r) ? '<b>Bib</b>' : `<b>M</b><i>${nearStars(r)}</i>`, iconSize: [40, 34], iconAnchor: [20, 17] }) })
       .bindPopup(() => nearFoodCard(c, r, m)).addTo(near.layer);
     const li = nearEl('li', {}, nearFoodCard(c, r, m));
     li.addEventListener('click', (e) => { if (!e.target.closest('a')) { near.map.setView([r[MK.lat], r[MK.lng]], 18); pin.openPopup(); } });
     list.append(li);
   }
   for (const { g, m } of near.recoHits) {
-    const pin = L.marker([g.lat, g.lng], { icon: L.divIcon({ className: 'reco-pin', html: `👍<i>${g.avg.toFixed(1)}</i>`, iconSize: [40, 30], iconAnchor: [20, 15] }) })
+    const pin = L.marker([g.lat, g.lng], { icon: L.divIcon({ className: 'reco-pin', html: `${g.blue ? '<s class="ribbon blue"></s>' : ''}${g.red ? '<s class="ribbon red"></s>' : ''}👍<i>${g.avg.toFixed(1)}</i>`, iconSize: [40, 30], iconAnchor: [20, 15] }) })
       .bindPopup(() => nearRecoCard(c, g, m)).addTo(near.layer);
     const li = nearEl('li', {}, nearRecoCard(c, g, m));
     li.addEventListener('click', (e) => { if (!e.target.closest('a,button')) { near.map.setView([g.lat, g.lng], 18); pin.openPopup(); } });
@@ -399,8 +414,8 @@ function nearShowFood(c, hits) {
     nearEl('span', { className: 'ribbon blue' }), nearEl('span', { className: 'ribbon red' }), ' 블루리본·레드리본 이 근처 보기(블루리본 사이트)');
   list.append(nearEl('li', { className: 'near-bluer-li' }, bluer));
   const recoN = near.recoHits.length, mobN = near.mobHits.length;
-  nearMsg(`반경 ${NEAR_RADIUS.food}m 안 미쉐린 스타 ${hits.length}곳 · 직원 추천 ${recoN}곳 · 모범음식점 ${mobN}곳` + (hits.length + recoN + mobN ? ' · 가까운 순' : ' · 블루리본·레드리본은 아래 버튼으로 보세요.'));
-  $('nearSrc').textContent = `자료: ${near.food.edition || '미쉐린 가이드'} 스타 레스토랑(발표 명단, 위치는 카카오 장소 검색). 빕 구르망은 전체 명단을 확인하지 못해 넣지 않았습니다. 모범음식점: 행정안전부 모범음식점 정보(공공데이터포털${near.mob?.updated ? `, ${near.mob.updated} 받음` : ''}, 수도권·지정 중인 곳만). 블루리본·레드리본은 블루리본 사이트에서 봅니다.`;
+  nearMsg(`반경 ${NEAR_RADIUS.food}m 안 미쉐린 ${hits.length}곳 · 직원 추천 ${recoN}곳 · 모범음식점 ${mobN}곳` + (hits.length + recoN + mobN ? ' · 가까운 순' : ' · 블루리본·레드리본은 아래 버튼으로 보세요.'));
+  $('nearSrc').textContent = `자료: ${near.food.edition || '미쉐린 가이드'} 스타 40곳 + 빕 구르망 27곳(언론 발표로 이름이 확인된 곳만, 위치는 카카오 장소 검색). 🎀 리본은 직원이 가게에서 직접 본 스티커입니다. 모범음식점: 행정안전부 모범음식점 정보(공공데이터포털${near.mob?.updated ? `, ${near.mob.updated} 받음` : ''}, 수도권·지정 중인 곳만). 블루리본·레드리본은 블루리본 사이트에서 봅니다.`;
 }
 
 const nearSeLabel = (r) => (r[PK.se] === '공영' ? '공영' : r[PK.se] === '민영' ? '민영' : '');
