@@ -937,3 +937,22 @@ body.cad-open { overflow: hidden; }
 /* 1.21 알림을 눌러 옮길 때(push.js pushJump): 화면 사이 미끄럼 움직임을 끄고, 새 화면으로 0.14초 만에 바뀐다 */
 html.push-jump :is(#home, #input, #shot, #gallery, #drawing, #cad, #info, #pdfViewer, dialog), html.push-jump :is(#home, #input, #shot, #gallery, #drawing, #cad, #info, #pdfViewer, dialog) * { animation: none !important; transition: none !important; }
 html.push-jump::view-transition-old(root), html.push-jump::view-transition-new(root) { animation-duration: .14s; }
+/* 주변 탭(nearby.js, 2026-12-03). PC pc-app-rs/ui/style.css 에도 같은 덩어리가 있다 */
+.near-actions { margin-top: 12px; }
+.near-actions .grow { flex: 1; }
+.near-map { height: 55vh; min-height: 300px; margin-top: 8px; border-radius: 16px; overflow: hidden; background: #E3E8F1; }
+.near-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
+.near-list li { cursor: pointer; }
+.near-card { display: grid; gap: 4px; padding: 12px 14px; border-radius: 14px; background: var(--card, #fff); border: 1px solid #E3E8F1; font-size: 14px; line-height: 1.45; color: #1F2937; }
+.leaflet-popup-content .near-card { border: 0; padding: 0; min-width: 200px; }
+.near-card b { font-size: 15px; }
+.near-card .btn { justify-self: start; margin-top: 4px; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; height: auto; padding: 0 14px; line-height: 1.2; text-decoration: none; }
+select.near-site { width: 100%; max-width: 100%; }
+.near-pin { display: grid; place-items: center; border-radius: 50%; color: #fff; font: 700 14px/1 system-ui, sans-serif; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+.near-pin.pub { background: #1E5AA8; }
+.near-pin.pri { background: #6B7280; }
+.near-site-pin { font-size: 24px; line-height: 30px; text-align: center; }
+.near-src { margin-top: 12px; font-size: 12px; }
+.near-pin.etc { background: #0E8A6B; }
+.near-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.near-btns .btn { flex: 0 0 auto; width: auto; white-space: nowrap; }

@@ -594,6 +594,21 @@
     const [status, index, kind, num, extra, ...values] = r;
     return { status, index: index === '' ? null : Number(index), kind, num, extra, values };
   }
+  // 2026-12-03 [주변] 탭(Rust nearby.rs): 반경 안 [{ i(원래 순번), m(거리) }] 가까운 순. pts = [[위도, 경도], ...]. wasm 이 없으면 null
+  function rustNearFilter(lat, lng, radius, pts) {
+    const r = textCall(8, [String(lat), String(lng), String(radius), (pts || []).map((p) => (p ? `${p[0]},${p[1]}` : '')).join('\n')]);
+    return r && r.map((s) => { const [i, m] = s.split(':'); return { i: Number(i), m: Number(m) }; });
+  }
+  // 카카오 주차장마다 짝이 되는 공공자료 순번(maxM 안 가장 가까운 것, 없으면 null). wasm 이 없으면 null
+  function rustNearPair(kakaoPts, publicPts, maxM) {
+    const enc = (pts) => (pts || []).map((p) => `${p[0]},${p[1]}`).join('\n');
+    const r = textCall(10, [enc(kakaoPts), enc(publicPts), String(maxM)]);
+    return r && r.map((s) => (s === '' ? null : Number(s)));
+  }
+  // 현장 이름 → 주소 짐작(PC 인접 건물과 같은 규칙). wasm 이 없으면 현장 이름 그대로
+  function rustSiteAddress(site) {
+    return textCall(9, [str(site)])?.[0] ?? str(site);
+  }
   // 2026-11-19 작업 1: 도면 메모 저장 전 동그라미 합치기(Rust merge.rs wasm_merge_notes). 합친 동그라미 배열, wasm 이 없거나 실패하면 null
   function rustMergeNotesPins(minePins, theirPins, today) {
     if (!hasFn('wasm_merge_notes')) return null;
@@ -675,6 +690,9 @@
     siteConfirm: rustSiteConfirm,
     valueFix: rustValueFix,
     voiceParse: rustVoiceParse,
+    nearFilter: rustNearFilter,
+    siteAddress: rustSiteAddress,
+    nearPair: rustNearPair,
     drawingNoticeDue: rustDrawingNoticeDue,
     pinValueCells: rustPinValueCells,
     pinValuesOnDrawing: rustPinValuesOnDrawing,

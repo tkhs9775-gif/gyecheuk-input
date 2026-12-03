@@ -292,6 +292,12 @@ pub fn text_call(op: u32, args: &[String]) -> Option<Vec<String>> {
             let pins: Vec<(String, String)> = pins.chunks_exact(2).map(|p| (p[0].clone(), p[1].clone())).collect();
             Some(crate::voice::parse(said, active_type, has_active == "1", &pins).to_strings())
         }
+        // [주변] 탭 반경 거르기(nearby.rs): [위도, 경도, 반경 m, "위도,경도\n…"] → ["순번:거리m", …] 가까운 순
+        (8, [lat, lng, radius, pts]) => crate::nearby::text(lat, lng, radius, pts),
+        // 현장 이름 → 주소 짐작(nearby.rs, PC 인접 건물과 같은 규칙)
+        (9, [site]) => Some(vec![crate::nearby::address_from_site(site)]),
+        // 카카오 주차장 ↔ 공공자료 짝짓기(nearby.rs pair)
+        (10, [kakao, public, max_m]) => crate::nearby::pair_text(kakao, public, max_m),
         _ => None,
     }
 }
@@ -527,7 +533,7 @@ mod tests {
         let got: Vec<u16> = out[..16].as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes(*b)).collect();
         assert_eq!(unpack(&got).into_iter().map(|u| text(u).unwrap()).collect::<Vec<_>>(), ["ok", "60"]);
         assert_eq!(unsafe { wasm_text_call(4, input.as_ptr(), units, out.as_mut_ptr(), 5) }, -2);
-        assert_eq!(unsafe { wasm_text_call(9, input.as_ptr(), units, out.as_mut_ptr(), 32) }, -1);
+        assert_eq!(unsafe { wasm_text_call(99, input.as_ptr(), units, out.as_mut_ptr(), 32) }, -1);
         let lone = bytes(&[1, 0, 0xD800]);
         assert_eq!(unsafe { wasm_text_call(4, lone.as_ptr(), 3, out.as_mut_ptr(), 32) }, -1);
         let empty = bytes(&pack(&[String::new(), String::new()]));
