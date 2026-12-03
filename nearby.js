@@ -5,7 +5,9 @@
 // 주차장 자료: ① 카카오 장소 검색(중계 서버 /bldg kind=parking, 민영까지 위치·이름) ② parking.json(전국주차장정보표준데이터 + 서울시 공영주차장, 반기 갱신, 요금).
 // 둘을 Rust pair 로 짝지어 요금을 붙인다. 길찾기는 카카오맵 도보 길찾기로 넘긴다.
 
-const NEAR_RADIUS_M = 500;
+// 반경(m): 주차장 300 · 맛집 500 (2026-12-03 사용자 지시)
+const NEAR_RADIUS = { park: 300, food: 500 };
+const nearR = () => NEAR_RADIUS[near.mode] ?? NEAR_RADIUS.food;
 const NEAR_ADDR_KEY = 'nearAddr:';
 const NEAR_LEAFLET_JS = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
 const NEAR_LEAFLET_JS_SRI = 'sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=';
@@ -93,7 +95,7 @@ async function nearPoint(address) {
 }
 
 // pts = [[위도, 경도], ...] → 반경 안 [{ i, m }] 가까운 순(Rust)
-async function nearFilter(c, pts, radius = NEAR_RADIUS_M) {
+async function nearFilter(c, pts, radius = nearR()) {
   if (nearOnPc()) {
     const r = await callBackend('near_filter', c.lat, c.lng, radius, pts.map((p) => `${p[0]},${p[1]}`).join('\n'));
     return r.map((s) => { const [i, m] = s.split(':'); return { i: Number(i), m: Number(m) }; });
@@ -116,10 +118,10 @@ async function nearPair(kakaoPts, publicPts) {
 async function nearKakao(c) {
   try {
     if (nearOnPc()) {
-      const res = await callBackend('kakao_parking', c.lat, c.lng, NEAR_RADIUS_M, state.code);
+      const res = await callBackend('kakao_parking', c.lat, c.lng, NEAR_RADIUS.park, state.code);
       return res?.ok ? res.data : null;
     }
-    const res = await fetch(PUSH_URL + '/bldg', { method: 'POST', body: JSON.stringify({ code: state.code, kind: 'parking', lat: c.lat, lng: c.lng, radius: NEAR_RADIUS_M }), signal: AbortSignal.timeout?.(NEAR_WAIT_MS) });
+    const res = await fetch(PUSH_URL + '/bldg', { method: 'POST', body: JSON.stringify({ code: state.code, kind: 'parking', lat: c.lat, lng: c.lng, radius: NEAR_RADIUS.park }), signal: AbortSignal.timeout?.(NEAR_WAIT_MS) });
     const j = await res.json().catch(() => ({}));
     return j.ok ? j.data : null;
   } catch {
@@ -176,7 +178,7 @@ async function nearFood() {
 
 // 블루리본·레드리본: 블루리본 사이트의 '내 주변' 지도로 넘긴다(목록을 모아 오지 않는다 — 블루리본 약관 제18조)
 function nearBluerUrl(c) {
-  const q = new URLSearchParams({ query: '', isAround: 'true', searchMode: 'map', zone2Lat: String(c.lat), zone2Lng: String(c.lng), distance: String(NEAR_RADIUS_M) });
+  const q = new URLSearchParams({ query: '', isAround: 'true', searchMode: 'map', zone2Lat: String(c.lat), zone2Lng: String(c.lng), distance: String(NEAR_RADIUS.food) });
   return `https://www.bluer.co.kr/search?${q}`;
 }
 
@@ -208,7 +210,7 @@ function nearMap(c) {
     near.layer = L.layerGroup().addTo(near.map);
   }
   near.layer.clearLayers();
-  L.circle([c.lat, c.lng], { radius: NEAR_RADIUS_M, color: '#1E5AA8', weight: 2, fillOpacity: 0.05 }).addTo(near.layer);
+  L.circle([c.lat, c.lng], { radius: nearR(), color: '#1E5AA8', weight: 2, fillOpacity: 0.05 }).addTo(near.layer);
   L.marker([c.lat, c.lng], { icon: L.divIcon({ className: 'near-site-pin', html: '🏗️', iconSize: [30, 30], iconAnchor: [15, 15] }) })
     .bindTooltip('현장', { permanent: false }).addTo(near.layer);
   near.map.setView([c.lat, c.lng], 16);
@@ -362,7 +364,7 @@ function nearShowFood(c, hits) {
     nearEl('span', { className: 'ribbon blue' }), nearEl('span', { className: 'ribbon red' }), ' 블루리본·레드리본 이 근처 보기(블루리본 사이트)');
   list.append(nearEl('li', { className: 'near-bluer-li' }, bluer));
   const recoN = near.recoHits.length;
-  nearMsg(`반경 ${NEAR_RADIUS_M}m 안 미쉐린 스타 ${hits.length}곳 · 직원 추천 ${recoN}곳` + (hits.length + recoN ? ' · 가까운 순' : ' · 블루리본·레드리본은 아래 버튼으로 보세요.'));
+  nearMsg(`반경 ${NEAR_RADIUS.food}m 안 미쉐린 스타 ${hits.length}곳 · 직원 추천 ${recoN}곳` + (hits.length + recoN ? ' · 가까운 순' : ' · 블루리본·레드리본은 아래 버튼으로 보세요.'));
   $('nearSrc').textContent = `자료: ${near.food.edition || '미쉐린 가이드'} 스타 레스토랑(발표 명단, 위치는 카카오 장소 검색). 빕 구르망은 전체 명단을 확인하지 못해 넣지 않았습니다. 블루리본·레드리본은 블루리본 사이트에서 봅니다.`;
 }
 
@@ -402,7 +404,7 @@ async function nearMerge(c, kakao, pubHits) {
     });
   }
   pub.forEach((r, n) => { if (!used.has(n)) out.push(r); });
-  const hits = await nearFilter(c, out.map((r) => [r[PK.lat], r[PK.lng]]), NEAR_RADIUS_M + NEAR_PAIR_M);
+  const hits = await nearFilter(c, out.map((r) => [r[PK.lat], r[PK.lng]]), NEAR_RADIUS.park + NEAR_PAIR_M);
   return hits.map(({ i, m }) => ({ r: out[i], m }));
 }
 
@@ -419,7 +421,7 @@ function nearShow(c, items, kakaoOk) {
   }
   const pubN = items.filter(({ r }) => nearSeLabel(r) === '공영').length;
   const feeN = items.filter(({ r }) => nearFee(r)).length;
-  nearMsg(items.length ? `반경 ${NEAR_RADIUS_M}m 안 주차장 ${items.length}곳 (공영 ${pubN} · 요금 정보 ${feeN}곳) · 가까운 순` : `반경 ${NEAR_RADIUS_M}m 안에 등록된 주차장이 없습니다.`);
+  nearMsg(items.length ? `반경 ${NEAR_RADIUS.park}m 안 주차장 ${items.length}곳 (공영 ${pubN} · 요금 정보 ${feeN}곳) · 가까운 순` : `반경 ${NEAR_RADIUS.park}m 안에 등록된 주차장이 없습니다.`);
   $('nearSrc').textContent = `자료: ${kakaoOk ? '카카오 장소 검색(주차장, 최대 45곳) · ' : '카카오 검색을 못 받아 공공자료만 보입니다 · '}공공데이터포털 전국주차장정보표준데이터 · 서울시 공영주차장 안내 정보(${near.data.updated || '날짜 모름'} 받음). 요금·운영 시간은 실제와 다를 수 있습니다.`;
 }
 
