@@ -523,3 +523,11 @@ html[data-theme="dark"] .tb-chip { border-color: rgba(251, 191, 36, .45); color:
   /* 메모 상자: 도면 한가운데를 가리지 않게 오른쪽에 붙인다 */
   .pin-memo-box { left: auto; right: 12px; width: 420px; margin: 0; bottom: calc(72px + env(safe-area-inset-bottom)); max-height: calc(100dvh - 140px - env(safe-area-inset-bottom)); }
 }
+
+/* ---------- 누르는 곳 넓히기 (2026-12-05) ---------- */
+/* 보이는 크기는 그대로 두고 손가락이 닿는 곳만 44px 로 늘린다(WCAG 2.5.5). 이웃 버튼과 겹치지 않게 오늘·기입·메모는 위아래로만 */
+.sched-nav, .sched-today, .sched-add-top, .tb-add { position: relative; }
+.sched-nav::after { content: ""; position: absolute; inset: -3px; }
+.sched-today::after { content: ""; position: absolute; inset: -5px 0; }   /* 테두리 1px 안쪽부터 재므로 5px */
+.sched-add-top::after { content: ""; position: absolute; inset: -4px 0; }
+.tb-add::after { content: ""; position: absolute; inset: -6px 0; }

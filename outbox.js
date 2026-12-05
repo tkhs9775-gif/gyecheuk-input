@@ -40,6 +40,15 @@ async function runStore(mode, fn) {
 const outboxPut = (item) => runStore('readwrite', (s) => s.put(item));
 const outboxDelete = (id) => runStore('readwrite', (s) => s.delete(id));
 const outboxGet = (id) => runStore('readonly', (s) => s.get(id));
+// 보관함에 그 항목이 그대로 있을 때만 고쳐 쓰거나 지운다(한 거래 안에서 확인·쓰기). 보내는 도중 사용자가 지운 항목을 되살리거나,
+// 같은 id 로 새로 들어온 내용(실시간 줄은 id 가 고정이고 createdAt 만 바뀐다)을 옛 결과로 덮거나 지우지 않으려고
+const outboxIfSame = (item, fn) => runStore('readwrite', (s) => {
+  const req = s.get(item.id);
+  req.onsuccess = () => { if (req.result && req.result.createdAt === item.createdAt) fn(s); };
+  return req;
+});
+const outboxUpdate = (item) => outboxIfSame(item, (s) => s.put(item));
+const outboxDeleteSent = (item) => outboxIfSame(item, (s) => s.delete(item.id));
 const outboxAll = async () => (await runStore('readonly', (s) => s.getAll())).sort((a, b) => a.createdAt - b.createdAt);
 
 // 서버가 입력 자체를 거부한 것: 다시 보내도 결과가 같으므로 바로 실패로 표시한다
@@ -86,6 +95,7 @@ async function prepareForSend(item) {
 // 같은 도면(현장·폴더·이름)이 아직 보관함에 있으면 그 옛 항목은 지운다: 새 항목이 그 뒤의 값까지 다 담고 있고, 같은 이름이라 서버에서도 덮어쓴다
 function supersedes(a, b) {
   if (a.id === b.id || a.kind !== b.kind) return false;
+  if (b.createdAt > a.createdAt) return false;   // 더 새 항목은 대신하지 못한다: 옛 저장을 보내는 동안 들어온 새 저장(아직 서버에 안 감)을 지우지 않게
   if (a.kind === 'drawing_notes') return !!a.payload?.fileId && a.payload.fileId === b.payload?.fileId;
   if (a.kind !== 'drawing') return false;
   const fa = a.payload?.file || {};
@@ -117,6 +127,7 @@ async function submitOrQueue(req, background = false) {
       item = await prepareForSend(item);
       const data = await api(item.action, await requestBody(item));
       notifySent(item, data);
+      await dropSuperseded(item);   // 보관함에 남은 같은 도면 옛 판이 나중에 올라가 새 판을 덮지 않게
       return 'sent';
     } catch (err) {
       if (!err.network && err.code !== CORE_UNAVAILABLE) throw err;
@@ -157,11 +168,16 @@ async function doFlush() {
   try { items = (await outboxAll()).filter((i) => i.state !== 'failed'); } catch { return 0; }
   for (let item of items) {
     try {
-      if (!(await outboxGet(item.id).catch(() => item))) continue;   // 이번 차례 도중 새 저장본으로 바뀌어 지워진 항목
+      const cur = await outboxGet(item.id).catch(() => item);
+      if (!cur) continue;   // 이번 차례 도중 새 저장본으로 바뀌어 지워진 항목
+      item = cur;           // 같은 id 로 새 내용이 들어왔으면(실시간 줄) 새 것을 보낸다
       const ready = await prepareForSend(item);
-      if (ready !== item) { item = ready; await outboxPut(item).catch(() => {}); }   // 합친 내용을 남겨 둔다(보내다 끊겨도 다음에 그대로)
+      // 합치는 동안(서버에 묻느라 몇 초) 사용자가 지웠거나 같은 id 로 새 내용이 들어왔으면 이 판은 보내지 않는다. 새 내용은 다음 차례에 보낸다
+      const now = await outboxGet(item.id).catch(() => item);
+      if (!now || now.createdAt !== item.createdAt) { if (now) flushAgain = true; continue; }
+      if (ready !== item) { item = ready; await outboxUpdate(item).catch(() => {}); }   // 합친 내용을 남겨 둔다(보내다 끊겨도 다음에 그대로)
       const data = await api(item.action, await requestBody(item));
-      await outboxDelete(item.id);
+      await outboxDeleteSent(item);   // 보내는 동안 같은 id 로 더 새 내용이 들어왔으면 남겨 두어 다음 차례에 보낸다
       sent += 1;
       notifySent(item, data);
     } catch (err) {
@@ -169,7 +185,7 @@ async function doFlush() {
       const verdict = classifyFailure(err, item.tries);
       if (verdict === 'stop') break;
       if (verdict === 'hold') { flash(CORE_UNAVAILABLE_TEXT); continue; }   // 계산 모듈 없음: 지우지도 횟수도 안 세고 다음 항목 계속
-      await outboxPut({ ...item, tries: item.tries + 1, state: verdict === 'failed' ? 'failed' : 'wait', error: errorText(err) })
+      await outboxUpdate({ ...item, tries: item.tries + 1, state: verdict === 'failed' ? 'failed' : 'wait', error: errorText(err) })
         .catch((e) => console.warn('보관함 상태 저장 실패', e));
     }
   }
@@ -253,7 +269,7 @@ function renderOutboxList(items) {
 async function retryAll() {
   await withBusy($('outboxDialog'), async () => {
     try {
-      for (const item of await outboxAll()) await outboxPut({ ...item, state: 'wait', tries: 0, error: '' });
+      for (const item of await outboxAll()) await outboxUpdate({ ...item, state: 'wait', tries: 0, error: '' });
     } catch (err) { console.warn('보관함 초기화 실패', err); }
     await renderOutbox();
     await flushOutbox();

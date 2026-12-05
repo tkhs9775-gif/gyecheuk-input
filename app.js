@@ -1416,6 +1416,13 @@ $('editCancel').addEventListener('click', () => $('editDialog').close());
 $('openManage').addEventListener('click', openManage);
 $('reloadApp').addEventListener('click', () => location.reload());
 // 블랙 테마 스위치: 머리 스크립트(index.html)가 Pro 앱·저장한 선택으로 처음 모양을 정하고, 여기서는 바꾼 값을 저장하고 바로 적용한다
+// 선택 카드(현장·측정자·계측기 위치·사진 현장)는 카드 어디를 눌러도 목록을 연다: 브라우저는 라벨을 누르면 초점만 주고 목록은 안 열어, 닿는 곳이 아래 30~36px 뿐이었다
+document.addEventListener('click', (e) => {
+  const sel = e.target.closest?.('label.pick, label.select-card')?.querySelector('select');
+  if (!sel || sel.contains(e.target) || sel.disabled) return;   // 선택 칸 자체나 그 안 항목(option)을 누른 것은 브라우저가 한다(라벨이 넘겨준 클릭 포함)
+  // 열었으면 라벨의 기본 동작(선택 칸에 초점·클릭 넘기기)은 막는다: 방금 연 목록을 다시 건드리지 않게. 못 열면(옛 WebView) 전처럼 초점만
+  try { sel.showPicker(); e.preventDefault(); } catch { /* showPicker 없음·거절 */ }
+});
 $('darkTheme').checked = document.documentElement.getAttribute('data-theme') === 'dark';
 $('darkTheme').addEventListener('change', (e) => {
   const dark = e.target.checked;
