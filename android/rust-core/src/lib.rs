@@ -703,14 +703,46 @@ pub extern "C" fn wasm_drawing_notice_due(is_live: u32, now_ms: f64, last_ms: f6
     drawing_notice_due(is_live != 0, now_ms, last_ms) as u32
 }
 
-/// 도면 동그라미 값 칸 수: 하중계(L)는 단마다 3칸, 그 밖(변형률계 S 포함)은 1칸
+/// 도면 동그라미 값 칸 수: 하중계(L)는 단마다 3칸, 침하(G)는 5칸(기계고·후시·전시 ①②③, 2026-12-09),
+/// 그 밖(변형률계 S 포함)은 1칸
 pub fn pin_value_cells(type_code: u8) -> u32 {
-    if type_code == b'L' { 3 } else { 1 }
+    match type_code {
+        b'L' => 3,
+        b'G' => 5,
+        _ => 1,
+    }
 }
 
-/// 값을 도면 위에 늘 펼쳐 둘지. 하중계(L)·변형률계(S)는 펼치지 않고 누르면 팝업으로 보인다(사용자 지시 2026-11-17)
+/// 값을 도면 위에 늘 펼쳐 둘지. 하중계(L)·변형률계(S)·침하(G)는 펼치지 않고 누르면 팝업으로 보인다(사용자 지시 2026-11-17)
 pub fn pin_values_on_drawing(type_code: u8) -> bool {
-    type_code != b'L' && type_code != b'S'
+    !matches!(type_code, b'L' | b'S' | b'G')
+}
+
+/// 침하(G) 지반고(m) = 기계고 − 전시. 지표침하계 엑셀 양식(청담동 59, 열 U = X − R)과 같은 식.
+/// 1mm(소수 셋째 자리)로 반올림한다. 둘 중 하나라도 숫자가 아니면 NaN(부르는 쪽이 빈칸으로 보인다)
+pub fn settle_ground(machine_m: f64, fs_m: f64) -> f64 {
+    if !machine_m.is_finite() || !fs_m.is_finite() {
+        return f64::NAN;
+    }
+    ((machine_m - fs_m) * 1000.0).round() / 1000.0
+}
+
+/// 침하 변위량(mm) = (지반고 − 초기 지반고) × 1000, 1mm 단위(엑셀 열 D = (C − C초기)×1000). 음수 = 내려앉음
+pub fn settle_disp_mm(ground_m: f64, initial_m: f64) -> f64 {
+    if !ground_m.is_finite() || !initial_m.is_finite() {
+        return f64::NAN;
+    }
+    ((ground_m - initial_m) * 1000.0).round()
+}
+
+#[no_mangle]
+pub extern "C" fn wasm_settle_ground(machine_m: f64, fs_m: f64) -> f64 {
+    settle_ground(machine_m, fs_m)
+}
+
+#[no_mangle]
+pub extern "C" fn wasm_settle_disp_mm(ground_m: f64, initial_m: f64) -> f64 {
+    settle_disp_mm(ground_m, initial_m)
 }
 
 #[no_mangle]
@@ -742,6 +774,38 @@ mod pin_rule_tests {
         assert!(pin_values_on_drawing(b'W'));
         assert_eq!(wasm_pin_values_on_drawing(b'L' as u32), 0);
         assert_eq!(wasm_pin_values_on_drawing(b'S' as u32), 0);
+        assert!(!pin_values_on_drawing(b'G'));
+    }
+
+    #[test]
+    fn settlement_has_five_cells() {
+        assert_eq!(pin_value_cells(b'G'), 5);
+        assert_eq!(wasm_pin_value_cells(b'G' as u32), 5);
+    }
+
+    // 청담동 59 지표침하계 엑셀 P1(BS1): 초기 10/12 기계고 11.42, 전시 1.361/1.378/1.407 → 지반고 10.059/10.042/10.013
+    // 12/10 기계고 11.567, 전시 1.51/1.526/1.555 → 10.057/10.041/10.012, 변위 -2/-1/-1 mm
+    #[test]
+    fn settlement_matches_excel_sheet() {
+        let init = [11.42 - 1.361, 11.42 - 1.378, 11.42 - 1.407].map(|g| (g * 1000.0_f64).round() / 1000.0);
+        assert_eq!(settle_ground(11.42, 1.361), 10.059);
+        assert_eq!(settle_ground(11.42, 1.378), 10.042);
+        assert_eq!(settle_ground(11.42, 1.407), 10.013);
+        let now = [settle_ground(11.567, 1.51), settle_ground(11.567, 1.526), settle_ground(11.567, 1.555)];
+        assert_eq!(now, [10.057, 10.041, 10.012]);
+        assert_eq!(settle_disp_mm(now[0], init[0]), -2.0);
+        assert_eq!(settle_disp_mm(now[1], init[1]), -1.0);
+        assert_eq!(settle_disp_mm(now[2], init[2]), -1.0);
+        // 11/05: 10.06 → +1mm (부풀어 오름)
+        assert_eq!(settle_disp_mm(settle_ground(11.5, 1.44), init[0]), 1.0);
+    }
+
+    #[test]
+    fn settlement_bad_input_is_nan() {
+        assert!(settle_ground(f64::NAN, 1.0).is_nan());
+        assert!(settle_ground(11.0, f64::INFINITY).is_nan());
+        assert!(settle_disp_mm(10.0, f64::NAN).is_nan());
+        assert!(wasm_settle_ground(f64::NAN, 1.0).is_nan());
     }
 }
 

@@ -881,6 +881,7 @@ body.cad-open { overflow: hidden; }
 :is(.pin-layer, .pin-group-view) .pdf-pin-tag.grp .grp-row.active i { background: #F2600C; }
 :is(.pin-layer, .pin-group-view) .pdf-pin-tag.grp b { width: 66px; font-weight: 800; color: #10264F; display: grid; place-items: center; border-left: 1px solid #D3E0F2; }
 :is(.pin-layer, .pin-group-view) .pdf-pin-tag.grp.strain b { width: 50px; }
+:is(.pin-layer, .pin-group-view) .pdf-pin-tag.grp .grp-head b { background: #1F62A8; color: #FFF; font-size: 10px; }
 :is(.pin-layer, .pin-group-view) .pdf-pin-tag.grp i + b, .pin-layer .pdf-pin-tag.grp .grp-row > b:first-child { border-left: 0; }
 
 /* 메모 상자: 단 선택(알약 버튼) · 변형률계 값 칸 3개 · 신규설치 표시 한 줄. 어두운 테마에서도 읽히게 글자색은 var(--text), 바탕은 반투명 파랑 */
@@ -894,6 +895,9 @@ body.cad-open { overflow: hidden; }
 .pin-cells input::placeholder { font-size: 12px; font-weight: 600; color: #9DB2D1; }
 .pin-cells input:first-child { margin-left: 0; border-radius: 12px 0 0 12px; }
 .pin-cells input:last-child { border-radius: 0 12px 12px 0; }
+.pin-cells.five input { font-size: 16px; }
+.pin-cell-heads { display: flex; margin-top: 6px; }
+.pin-cell-heads span { flex: 1 1 0; min-width: 0; text-align: center; font-size: 12px; font-weight: 800; color: #1F62A8; }
 .pin-cells input:focus { position: relative; z-index: 1; border-color: #1F62A8; outline: 0; box-shadow: 0 0 0 3px rgba(31, 98, 168, .28); }
 .pin-memo-box.strain-mode .pin-memo-hint, .pin-memo-box.strain-mode .pin-memo-display { display: none; }
 .pin-memo-box.strain-mode #pinMemoOpenPad { flex: 1 1 100%; width: 100%; }

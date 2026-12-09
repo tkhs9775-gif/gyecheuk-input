@@ -162,6 +162,7 @@ const PIN_TYPES = [
   { code: 'L', name: '하중계' },
   { code: 'C', name: '균열' },
   { code: 'P', name: '측량' },
+  { code: 'G', name: '침하' },
   { code: 'E', name: '기타' },
 ];
 const pinTypeName = (code) => PIN_TYPES.find((t) => t.code === code)?.name || '';
@@ -175,7 +176,10 @@ function negateIfPlainNumber(type, text) {
 // ---------- 하중계(L)·변형률계(S): 같은 지점의 1단·2단·3단을 동그라미 하나로 묶어 보인다 ----------
 // 저장은 단마다 동그라미(pin) 하나씩 그대로다(번호 'L1-1단' 처럼 num 이 '<지점>-<N>단'). 그리는 순간에만 같은 쪽·종류·지점끼리 묶으므로 옛 도면도 그대로 묶인다.
 // 변형률계 값은 text 에 'a/b/c'(칸 3개, 빈 칸은 그대로 비움)로 둔다. '신규설치 1-3단' 같은 표시는 묶음의 첫 동그라미에 note(+noteDate=적은 날)로 두고, 그날만 보인다.
-const GROUP_TYPES = ['L', 'S'];
+// 침하(G, 2026-12-09): 단 없이 동그라미 하나에 칸 5개(기계고·후시·전시 ①②③ — 현장에서 가까운 측점부터). 그리기는 묶음 상자 방식을 같이 쓴다
+const GROUP_TYPES = ['L', 'S', 'G'];
+const LEVEL_TYPES = ['L', 'S'];   // 단(1단·2단…)을 나눠 찍는 종류
+const CELL_LABELS = { G: ['기계고', '후시', '①', '②', '③'] };   // 칸 머리글(없으면 '값 1'…)
 const LEVEL_NUM_RE = /^(.+)-(\d+)단$/;
 const STRAIN_CELLS = 3;
 const NOTE_CHIP = '신규설치';   // 글자를 고칠 수 없는 고정 표시(눌러서 넣고 빼기만 한다)
@@ -201,25 +205,28 @@ function pinItems(pins) {
 }
 
 // 변형률계 text → 칸 3개. 'a/b/c'이면 칸대로, 구분이 없으면 공백으로 나눈다(손글씨 판독처럼 공백으로 들어온 값)
-function strainCells(text) {
+function strainCells(text, type = '') {
   const s = String(text ?? '');
   const parts = s.includes('/') ? s.split('/') : s.split(/\s+/);
-  return Array.from({ length: STRAIN_CELLS }, (_, i) => (parts[i] || '').trim());
+  const n = type ? cellCount(type) : STRAIN_CELLS;
+  return Array.from({ length: n }, (_, i) => (parts[i] || '').trim());
 }
 const joinStrainCells = (cells) => cells.map((c) => String(c).trim()).join('/').replace(/\/+$/, '');
 // 칸 수·도면 위 펼침 규칙은 Rust 코어(rust-core.js → lib.rs pin_value_cells / pin_values_on_drawing)가 정한다: 하중계(L) 3칸·누르면 팝업
 const rustCore = () => (typeof RustCore !== 'undefined' ? RustCore : globalThis.RustCore || null);
-const isMultiCell = (type) => (rustCore()?.pinValueCells ? rustCore().pinValueCells(type) : (type === 'L' ? 3 : 1)) > 1;
+const cellCount = (type) => (rustCore()?.pinValueCells ? rustCore().pinValueCells(type) : (type === 'L' ? 3 : type === 'G' ? 5 : 1));
+const isMultiCell = (type) => cellCount(type) > 1;
 const valuesOnDrawing = (type) => (rustCore()?.pinValuesOnDrawing ? rustCore().pinValuesOnDrawing(type) : !GROUP_TYPES.includes(type));
-const rowCells = (pin) => (isMultiCell(pin.type) ? strainCells(pin.text) : [String(pin.text ?? '').trim()]);
+const rowCells = (pin) => (isMultiCell(pin.type) ? strainCells(pin.text, pin.type) : [String(pin.text ?? '').trim()]);
 
 // 손글씨(OCR)로 읽은 글을 변형률계 칸에 넣는다: 공백으로 나뉜 값마다 한 칸씩, 첫 빈 칸부터(값이 남은 칸보다 많으면 앞으로 당겨 넣고, 칸이 다 찼으면 뒤쪽 칸을 바꾼다)
 function placeOcrInCells(cells, text) {
-  const tokens = String(text ?? '').trim().split(/\s+/).filter(Boolean).slice(0, STRAIN_CELLS);
+  const n = cells.length;
+  const tokens = String(text ?? '').trim().split(/\s+/).filter(Boolean).slice(0, n);
   const out = cells.slice();
   if (!tokens.length) return out;
   const free = out.findIndex((c) => !c);
-  const at = Math.min(free < 0 ? STRAIN_CELLS : free, STRAIN_CELLS - tokens.length);
+  const at = Math.min(free < 0 ? n : free, n - tokens.length);
   tokens.forEach((t, i) => { out[at + i] = t; });
   return out;
 }
@@ -2161,7 +2168,7 @@ function nextPinNumber(type, page) {
 
 async function askPinNumber(type, page) {
   const dlg = $('pinNumDialog');
-  const grouped = GROUP_TYPES.includes(type);
+  const grouped = LEVEL_TYPES.includes(type);
   $('pinNumLabel').textContent = type ? `${type} ${pinTypeName(type)} 번호 (원 안에 ${type}+번호로 표시)` : '번호 (원 안에 표시)';
   show($('pinLevelField'), grouped);
   $('pinNumInput').value = nextPinNumber(type, page);
@@ -2250,6 +2257,13 @@ function buildGroupTag(item) {
     n.textContent = note;
     box.appendChild(n);
   }
+  const heads = CELL_LABELS[item.anchor.type];
+  if (heads) {
+    const h = document.createElement('span');
+    h.className = 'grp-row grp-head';
+    for (const label of heads) { const c = document.createElement('b'); c.textContent = label; h.appendChild(c); }
+    box.appendChild(h);
+  }
   for (const row of item.rows) {
     const r = document.createElement('span');
     r.className = `grp-row${row.pin.id === drawingState.activePinId ? ' active' : ''}`;
@@ -2283,7 +2297,7 @@ async function handleStageTapForPin(e) {
   const type = drawingState.pinType;
   const num = await askPinNumber(type, page);
   if (num === null || page !== drawingState.pageNum) return;
-  const grouped = GROUP_TYPES.includes(type);
+  const grouped = LEVEL_TYPES.includes(type);
   const levels = grouped ? Math.max(1, Math.min(9, parseInt($('pinLevelInput').value, 10) || 1)) : 0;
   const time = new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
   const make = (n) => ({ id: crypto.randomUUID(), page, x, y, type, num: n, text: '', author: $('user')?.value || '', time });
@@ -2350,12 +2364,14 @@ function renderPinGroupUi(pin) {
       levels.appendChild(add);
     }
   }
-  // 하중계: 키보드 칸 대신 칸 3개
+  // 하중계: 키보드 칸 대신 칸 3개(침하는 5개)
+  if (strain) setCellInputs(pin.type);
   show($('pinCells'), strain);
+  show($('pinCellHeads'), strain && !!CELL_LABELS[pin.type]);
   $('pinMemoBox').classList.toggle('strain-mode', strain);   // 변형률계는 칸으로 적으므로 안내 글·손글씨 칸을 접어 상자를 작게
   show($('pinMemoKeyboard'), !strain);
   $('pinMemoOpenPad').textContent = strain ? '✍️ 손글씨로 입력 — 빈 칸에 차례로 들어갑니다' : '✍️ 펜 필기(OCR)';
-  if (strain) strainCells(pin.text).forEach((c, i) => { $('pinCells').children[i].value = c; });
+  if (strain) strainCells(pin.text, pin.type).forEach((c, i) => { $('pinCells').children[i].value = c; });
   renderPinGroupView(pin);
   // 신규설치 표시
   show($('pinNoteBar'), grouped);
@@ -2376,6 +2392,25 @@ function addLevel(item) {
   updatePageInfo();
   openPinMemoBox(newPin.id);
   saveDrawingNotesQuiet();
+}
+
+// 칸 입력 줄을 종류에 맞춘다: 하중계 '값 1~3', 침하 '기계고·후시·①②③'. 개수·머리글이 같으면 그대로 둔다(입력 중 포커스 유지)
+function setCellInputs(type) {
+  const box = $('pinCells');
+  const n = cellCount(type);
+  const labels = CELL_LABELS[type] || Array.from({ length: n }, (_, i) => `값 ${i + 1}`);
+  const key = labels.join('|');
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  $('pinCellHeads').replaceChildren(...labels.map((label) => { const d = document.createElement('span'); d.textContent = label; return d; }));
+  box.setAttribute('aria-label', `${pinTypeName(type)} 값 ${n}칸`);
+  box.classList.toggle('five', n > 3);
+  box.replaceChildren(...labels.map((label) => {
+    const input = document.createElement('input');
+    Object.assign(input, { type: 'text', inputMode: 'decimal', maxLength: 8, autocomplete: 'off', placeholder: label });
+    input.setAttribute('aria-label', label === '①' || label === '②' || label === '③' ? `전시 ${label}` : label);
+    return input;
+  }));
 }
 
 // 하중계 칸 입력: 칸을 'a/b/c' 로 합쳐 값으로 저장한다. 한 칸이 6자리(숫자)가 되면 다음 칸으로
@@ -2577,7 +2612,7 @@ function updateActivePinText(newText, { keepCells = false } = {}) {
   $('pinMemoDisplay').textContent = newText;
   $('pinMemoKeyboard').value = newText;
   $('pinMemoKeyboard').dataset.stale = '';
-  if (isMultiCell(pin.type) && !keepCells) strainCells(newText).forEach((c, i) => { $('pinCells').children[i].value = c; });   // 손글씨 판독 등 칸 밖에서 들어온 값
+  if (isMultiCell(pin.type) && !keepCells) strainCells(newText, pin.type).forEach((c, i) => { $('pinCells').children[i].value = c; });   // 손글씨 판독 등 칸 밖에서 들어온 값
   renderPinFix(next, renderPinReadings(next));
   refreshLevelButtons(next);
   renderPagePins();
@@ -2790,7 +2825,7 @@ function applyOcrTextAndClose(text) {
   const pin = drawingState.notes.pins.find((p) => p.id === drawingState.activePinId);
   if (pin && isMultiCell(pin.type)) {
     // 변형률계: 판독한 값은 오늘 적던 칸 다음의 첫 빈 칸에 넣는다(다 찼으면 마지막 칸을 바꾼다)
-    updateActivePinText(joinStrainCells(placeOcrInCells(strainCells(pin.date === todayKst() ? pin.text : ''), clean)));
+    updateActivePinText(joinStrainCells(placeOcrInCells(strainCells(pin.date === todayKst() ? pin.text : '', pin.type), clean)));
     $('ocrPadDialog').close();
     return;
   }
@@ -3011,17 +3046,18 @@ function annTagBox(pin, textW, widthPx, heightPx) {
 
 // 묶음 상자 자리(원 아래, 쪽 안으로 당긴다). 줄이 몇 개든 높이는 줄 수 × ANN_ROW_H (+ 신규설치 줄)
 function annGroupBox(item, measure, widthPx, heightPx) {
-  const isS = isMultiCell(item.anchor.type);   // 칸 3개 계측기(하중계)
+  const isS = isMultiCell(item.anchor.type);   // 칸 여러 개 계측기(하중계 3·침하 5)
   const head = item.rows.some((r) => r.level !== null) ? ANN_HEAD_W : 0;
-  const cells = isS ? STRAIN_CELLS : 1;
+  const cells = cellCount(item.anchor.type);
+  const labels = CELL_LABELS[item.anchor.type] || null;   // 침하: 칸 머리글 줄
   const cellW = isS ? ANN_CELL_W_S : ANN_CELL_W_L;
   const note = liveNote(item.anchor);
   const rowsW = head + cells * cellW;
   const w = Math.max(rowsW, note ? measure(note) + ANN_TAG_PAD_X * 2 : 0);
-  const h = (note ? ANN_ROW_H : 0) + item.rows.length * ANN_ROW_H;
+  const h = (note ? ANN_ROW_H : 0) + (labels ? ANN_ROW_H : 0) + item.rows.length * ANN_ROW_H;
   const cx = item.anchor.x * widthPx;
   const cy = item.anchor.y * heightPx;
-  return { x: Math.max(4, Math.min(widthPx - w - 4, cx - w / 2)), y: Math.min(heightPx - h - 4, cy + ANN_PIN_R + ANN_TAG_GAP), w, h, head, cells, cellW, rowsW, note };
+  return { x: Math.max(4, Math.min(widthPx - w - 4, cx - w / 2)), y: Math.min(heightPx - h - 4, cy + ANN_PIN_R + ANN_TAG_GAP), w, h, head, cells, cellW, rowsW, note, labels };
 }
 
 // 순수 함수: 그릴 메모 전체를 감싸는 범위 { x, y, w, h }(쪽 단위, 위가 0, 정수로 넓혀 쪽 안으로 자름). 그릴 것이 없으면 null.
@@ -3079,6 +3115,15 @@ function drawGroupTag(ctx, item, b) {
     ctx.font = ANN_TAG_FONT;
     ctx.textAlign = 'center';
     ctx.fillText(b.note, b.x + b.w / 2, y + ANN_ROW_H / 2);
+    y += ANN_ROW_H;
+  }
+  if (b.labels) {
+    ctx.fillStyle = ANN_BLUE;
+    ctx.fillRect(b.x, y, b.rowsW, ANN_ROW_H);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 10px "Noto Sans KR", "Malgun Gothic", sans-serif';
+    ctx.textAlign = 'center';
+    b.labels.forEach((label, i) => ctx.fillText(label, b.x + b.head + i * b.cellW + b.cellW / 2, y + ANN_ROW_H / 2));
     y += ANN_ROW_H;
   }
   ctx.lineWidth = 0.8;

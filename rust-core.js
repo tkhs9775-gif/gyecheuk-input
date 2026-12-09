@@ -471,11 +471,26 @@
   const typeCode = (type) => String(type || '').charCodeAt(0) || 0;
   function rustPinValueCells(type) {
     if (wasm && typeof wasm.wasm_pin_value_cells === 'function') return wasm.wasm_pin_value_cells(typeCode(type));
-    return type === 'L' ? 3 : 1;
+    return type === 'L' ? 3 : type === 'G' ? 5 : 1;
   }
   function rustPinValuesOnDrawing(type) {
     if (wasm && typeof wasm.wasm_pin_values_on_drawing === 'function') return wasm.wasm_pin_values_on_drawing(typeCode(type)) === 1;
-    return type !== 'L';
+    return type !== 'L' && type !== 'S' && type !== 'G';
+  }
+  // 침하(G): 지반고 = 기계고 − 전시(1mm 반올림), 변위량(mm) = (지반고 − 초기) × 1000. 숫자가 아니면 null
+  const finiteOrNull = (v) => (Number.isFinite(v) ? v : null);
+  const numOrNaN = (v) => (v === null || v === undefined || String(v).trim() === '' ? NaN : Number(v));   // 빈 칸이 0 이 되지 않게
+  function rustSettleGround(machine, fs) {
+    const m = numOrNaN(machine);
+    const f = numOrNaN(fs);
+    if (wasm && typeof wasm.wasm_settle_ground === 'function') return finiteOrNull(wasm.wasm_settle_ground(m, f));
+    return Number.isFinite(m) && Number.isFinite(f) ? Math.round((m - f) * 1000) / 1000 : null;
+  }
+  function rustSettleDispMm(ground, initial) {
+    const g = numOrNaN(ground);
+    const i = numOrNaN(initial);
+    if (wasm && typeof wasm.wasm_settle_disp_mm === 'function') return finiteOrNull(wasm.wasm_settle_disp_mm(g, i));
+    return Number.isFinite(g) && Number.isFinite(i) ? Math.round((g - i) * 1000) : null;
   }
 
   // 2026-11-18: 다시 볼 때·임시저장·기기 id 판단(Rust resume.rs·lock.rs). wasm 이 아직 없으면 같은 규칙의 JS 로 판단
@@ -696,6 +711,8 @@
     drawingNoticeDue: rustDrawingNoticeDue,
     pinValueCells: rustPinValueCells,
     pinValuesOnDrawing: rustPinValuesOnDrawing,
+    settleGround: rustSettleGround,
+    settleDispMm: rustSettleDispMm,
     liveSendWaitMs: rustLiveSendWaitMs,
     ensure: ensureRustWasm,
     ensureRustWasm,
