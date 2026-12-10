@@ -735,6 +735,23 @@ pub fn settle_disp_mm(ground_m: f64, initial_m: f64) -> f64 {
     ((ground_m - initial_m) * 1000.0).round()
 }
 
+/// 침하 도근점 가정 표고(m). 회사 지표침하계 엑셀 Q7 = 10 (2026-12-10 사용자: 모든 현장 10 고정)
+pub const SETTLE_BENCH_M: f64 = 10.0;
+
+/// 침하 기계고(m) = 도근점 10 + 후시(엑셀 열 X = Q + $Q$7), 1mm 반올림.
+/// 후시가 없으면('같은 자리'로 적은 동그라미) 저장된 기계고를 그대로 쓴다. 둘 다 없으면 NaN
+pub fn settle_machine(stored_machine_m: f64, bs_m: f64) -> f64 {
+    if bs_m.is_finite() {
+        return ((SETTLE_BENCH_M + bs_m) * 1000.0).round() / 1000.0;
+    }
+    if stored_machine_m.is_finite() { stored_machine_m } else { f64::NAN }
+}
+
+#[no_mangle]
+pub extern "C" fn wasm_settle_machine(stored_machine_m: f64, bs_m: f64) -> f64 {
+    settle_machine(stored_machine_m, bs_m)
+}
+
 #[no_mangle]
 pub extern "C" fn wasm_settle_ground(machine_m: f64, fs_m: f64) -> f64 {
     settle_ground(machine_m, fs_m)
@@ -798,6 +815,23 @@ mod pin_rule_tests {
         assert_eq!(settle_disp_mm(now[2], init[2]), -1.0);
         // 11/05: 10.06 → +1mm (부풀어 오름)
         assert_eq!(settle_disp_mm(settle_ground(11.5, 1.44), init[0]), 1.0);
+    }
+
+    // 엑셀 P1: 후시 1.42 → 기계고 11.42, 12/10 후시 1.567 → 11.567. P2: 4.348 → 14.348
+    #[test]
+    fn settlement_machine_is_bench_plus_backsight() {
+        assert_eq!(settle_machine(f64::NAN, 1.42), 11.42);
+        assert_eq!(settle_machine(f64::NAN, 1.567), 11.567);
+        assert_eq!(settle_machine(f64::NAN, 4.348), 14.348);
+        // 후시를 적었으면 저장된 기계고보다 후시가 먼저(옛 5칸 기록에서 손으로 적은 기계고가 틀렸어도 후시 기준)
+        assert_eq!(settle_machine(99.0, 1.42), 11.42);
+        // '같은 자리': 후시 없음 → 저장된 기계고
+        assert_eq!(settle_machine(11.567, f64::NAN), 11.567);
+        assert!(settle_machine(f64::NAN, f64::NAN).is_nan());
+        assert_eq!(wasm_settle_machine(f64::NAN, 1.42), 11.42);
+        // 엑셀 P2 12/10 전체: 후시 4.135, 전시 2.592/2.584/2.545 → 지반고 11.543/11.551/11.590
+        let m = settle_machine(f64::NAN, 4.135);
+        assert_eq!([settle_ground(m, 2.592), settle_ground(m, 2.584), settle_ground(m, 2.545)], [11.543, 11.551, 11.59]);
     }
 
     #[test]

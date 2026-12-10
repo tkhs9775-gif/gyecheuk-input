@@ -486,6 +486,14 @@
     if (wasm && typeof wasm.wasm_settle_ground === 'function') return finiteOrNull(wasm.wasm_settle_ground(m, f));
     return Number.isFinite(m) && Number.isFinite(f) ? Math.round((m - f) * 1000) / 1000 : null;
   }
+  // 침하 기계고 = 도근점 10 + 후시(Rust settle_machine). 후시가 비면('같은 자리') 저장된 기계고
+  function rustSettleMachine(stored, bs) {
+    const m = numOrNaN(stored);
+    const b = numOrNaN(bs);
+    if (wasm && typeof wasm.wasm_settle_machine === 'function') return finiteOrNull(wasm.wasm_settle_machine(m, b));
+    if (Number.isFinite(b)) return Math.round((10 + b) * 1000) / 1000;
+    return Number.isFinite(m) ? m : null;
+  }
   function rustSettleDispMm(ground, initial) {
     const g = numOrNaN(ground);
     const i = numOrNaN(initial);
@@ -711,7 +719,7 @@
     drawingNoticeDue: rustDrawingNoticeDue,
     pinValueCells: rustPinValueCells,
     pinValuesOnDrawing: rustPinValuesOnDrawing,
-    settleGround: rustSettleGround,
+    settleGround: rustSettleGround, settleMachine: rustSettleMachine,
     settleDispMm: rustSettleDispMm,
     liveSendWaitMs: rustLiveSendWaitMs,
     ensure: ensureRustWasm,

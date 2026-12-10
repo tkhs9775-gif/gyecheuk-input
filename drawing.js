@@ -176,10 +176,13 @@ function negateIfPlainNumber(type, text) {
 // ---------- 하중계(L)·변형률계(S): 같은 지점의 1단·2단·3단을 동그라미 하나로 묶어 보인다 ----------
 // 저장은 단마다 동그라미(pin) 하나씩 그대로다(번호 'L1-1단' 처럼 num 이 '<지점>-<N>단'). 그리는 순간에만 같은 쪽·종류·지점끼리 묶으므로 옛 도면도 그대로 묶인다.
 // 변형률계 값은 text 에 'a/b/c'(칸 3개, 빈 칸은 그대로 비움)로 둔다. '신규설치 1-3단' 같은 표시는 묶음의 첫 동그라미에 note(+noteDate=적은 날)로 두고, 그날만 보인다.
-// 침하(G, 2026-12-09): 단 없이 동그라미 하나에 칸 5개(기계고·후시·전시 ①②③ — 현장에서 가까운 측점부터). 그리기는 묶음 상자 방식을 같이 쓴다
-const GROUP_TYPES = ['L', 'S', 'G'];
+// 침하(G): 단 없이 동그라미 하나에 값 5칸(기계고·후시·전시 ①②③ — 현장에서 가까운 측점부터). 2026-12-10 부터 묶음 상자가 아니라
+// 동그라미 밑 한 줄('① −2 ② −1 ③ −1 mm', settle.js settleTagLine)로 그리고, 메모 상자는 후시·①②③ 4칸(아래 '침하' 묶음)
+const GROUP_TYPES = ['L', 'S'];
 const LEVEL_TYPES = ['L', 'S'];   // 단(1단·2단…)을 나눠 찍는 종류
-const CELL_LABELS = { G: ['기계고', '후시', '①', '②', '③'] };   // 칸 머리글(없으면 '값 1'…)
+const CELL_LABELS = {};   // 칸 머리글(없으면 '값 1'…). 침하는 setSettleInputs 가 따로 그린다
+// 동그라미 밑 글자: 침하는 초기치 대비 ±mm 한 줄, 나머지는 적은 값 그대로
+const pinTagText = (pin) => (pin?.type === 'G' && typeof settleTagLine === 'function' ? settleTagLine(pin) : String(pin?.text || ''));
 const LEVEL_NUM_RE = /^(.+)-(\d+)단$/;
 const STRAIN_CELLS = 3;
 const NOTE_CHIP = '신규설치';   // 글자를 고칠 수 없는 고정 표시(눌러서 넣고 빼기만 한다)
@@ -2231,10 +2234,10 @@ function renderPagePins() {
       // 하중계처럼 상자가 큰 계측기는 도면에 펼치지 않는다(옆 동그라미를 가림). 값이 있으면 점만 찍고, 누르면 팝업에 보인다
       if (!valuesOnDrawing(pin.type)) el.classList.toggle('has-values', itemHasTag(item));
       else if (itemHasTag(item)) el.appendChild(buildGroupTag(item));
-    } else if (pin.text) {
+    } else if (pinTagText(pin)) {
       const tag = document.createElement('span');
-      tag.className = 'pdf-pin-tag';
-      tag.textContent = pin.text;
+      tag.className = `pdf-pin-tag${pin.type === 'G' ? ' settle' : ''}`;
+      tag.textContent = pinTagText(pin);
       el.appendChild(tag);
     }
     el.addEventListener('click', (e) => {
@@ -2364,14 +2367,20 @@ function renderPinGroupUi(pin) {
       levels.appendChild(add);
     }
   }
-  // 하중계: 키보드 칸 대신 칸 3개(침하는 5개)
-  if (strain) setCellInputs(pin.type);
+  // 하중계: 키보드 칸 대신 칸 3개. 침하: 후시·①②③ 4칸 + 같은 자리 + 칸 밑 ±mm
+  const settle = pin.type === 'G';
+  $('pinMemoBox').classList.toggle('settle-mode', settle);
+  if (settle) setSettleInputs();
+  else if (strain) setCellInputs(pin.type);
   show($('pinCells'), strain);
-  show($('pinCellHeads'), strain && !!CELL_LABELS[pin.type]);
+  show($('pinCellHeads'), settle || (strain && !!CELL_LABELS[pin.type]));
+  show($('pinSettleSame'), false);
+  show($('pinSettleInfo'), settle);
   $('pinMemoBox').classList.toggle('strain-mode', strain);   // 변형률계는 칸으로 적으므로 안내 글·손글씨 칸을 접어 상자를 작게
   show($('pinMemoKeyboard'), !strain);
   $('pinMemoOpenPad').textContent = strain ? '✍️ 손글씨로 입력 — 빈 칸에 차례로 들어갑니다' : '✍️ 펜 필기(OCR)';
-  if (strain) strainCells(pin.text, pin.type).forEach((c, i) => { $('pinCells').children[i].value = c; });
+  if (settle) renderSettleCells(pin);
+  else if (strain) strainCells(pin.text, pin.type).forEach((c, i) => { $('pinCells').children[i].value = c; });
   renderPinGroupView(pin);
   // 신규설치 표시
   show($('pinNoteBar'), grouped);
@@ -2413,8 +2422,128 @@ function setCellInputs(type) {
   }));
 }
 
+// ---------- 침하(G) 메모 상자(2026-12-10 사용자 결정) ----------
+// 칸 4개 = 후시·전시①②③, 레벨에서 읽은 숫자 그대로 친다. 칸을 벗어나면(메모를 내리고 다시 열어도) 후시 칸은 기계고(10+후시), 전시 칸은 지반고로
+// 바뀌어 보이고, 칸 밑에 초기치 대비 ±mm 와 읽은 값이 작게 나온다. 칸을 누르면 다시 읽은 값으로 바뀌어 고친다.
+// 같은 날 두 번째 침하부터 '같은 자리'(기본 켬): 후시를 안 적고 그날 마지막으로 후시를 적은 침하의 기계고를 이어 쓴다. 레벨을 옮겼으면 끄고 후시를 적는다.
+// 저장 'a/b/c/d/e' = 기계고(계산해 넣음)/후시(같은 자리면 빈칸)/전시①②③ — 2.50 PC 도 그대로 읽는 모양. 계산은 settle.js → Rust
+const SETTLE_COLS = [1, 2, 3, 4];   // 칸 j → 저장 칸 번호
+const SETTLE_LAST_KEY = 'gyecheuk_settle_last';   // { date, id }: 오늘 마지막으로 후시를 적은 침하
+const fmt3 = (v) => (v === null || v === undefined ? '' : Number(v).toFixed(3));
+const settleToday = (pin) => strainCells(pin.date === todayKst() ? pin.text : '', 'G');   // 지난 날 값은 칸에 남기지 않는다(옛 전시가 오늘 값으로 섞이지 않게)
+const settleHasBs = (p) => strainCells(p.text, 'G')[1] !== '';
+
+function settleInheritMachine(pin) {
+  const today = todayKst();
+  const own = drawingState.notes.pins.filter((p) => p.type === 'G' && p.id !== pin.id && p.date === today && settleHasBs(p) && settleCalc(p.text).machine !== null);
+  if (!own.length) return '';
+  let last = null;
+  try { last = JSON.parse(localStorage.getItem(SETTLE_LAST_KEY) || 'null'); } catch { last = null; }
+  const src = (last && last.date === today && own.find((p) => p.id === last.id)) || own[own.length - 1];
+  return fmt3(settleCalc(src.text).machine);
+}
+
+function setSettleInputs() {
+  const box = $('pinCells');
+  if (box.dataset.key === 'G') return;
+  box.dataset.key = 'G';
+  const labels = ['후시', '①', '②', '③'];
+  $('pinCellHeads').replaceChildren(...labels.map((label) => { const d = document.createElement('span'); d.textContent = label; return d; }));
+  box.setAttribute('aria-label', '침하 값 4칸(후시·전시 ①②③)');
+  box.classList.remove('five');
+  box.replaceChildren(...labels.map((label, j) => {
+    const input = document.createElement('input');
+    Object.assign(input, { type: 'text', inputMode: 'decimal', maxLength: 8, autocomplete: 'off', placeholder: label });
+    input.dataset.col = String(j);
+    input.setAttribute('aria-label', j ? `전시 ${label}` : '후시');
+    return input;
+  }));
+  $('pinSettleInfo').replaceChildren(...labels.map(() => document.createElement('span')));
+}
+
+// 칸·같은 자리·칸 밑 글을 지금 값으로 다시 그린다(누르고 있는 칸은 건드리지 않는다)
+function renderSettleCells(pin) {
+  if (!pin || pin.type !== 'G' || pin.id !== drawingState.activePinId) return;
+  const raw = settleToday(pin);
+  const inherit = settleInheritMachine(pin);
+  const sameStored = raw[1] === '' && raw[0] !== '';
+  const blank = raw.slice(1).every((c) => !c);
+  const chk = $('pinSettleSameChk');
+  const same = sameStored || (blank && !!inherit && chk.dataset.off !== pin.id);
+  show($('pinSettleSame'), sameStored || !!inherit);
+  chk.checked = same;
+  $('pinSettleSameText').textContent = `같은 자리 — 기계고 ${same ? (raw[0] || inherit) : inherit || raw[0]} 이어 쓰기`;
+  const view = settlePoints({ ...pin, text: same && !raw[0] ? `${inherit}/${raw.slice(1).join('/')}` : raw.join('/'), date: todayKst() });
+  const inputs = [...$('pinCells').querySelectorAll('input')];
+  const info = [...$('pinSettleInfo').children];
+  inputs.forEach((input, j) => {
+    const i = SETTLE_COLS[j];
+    const focused = document.activeElement === input;
+    let shown = raw[i];
+    let note = '';
+    if (j === 0) {
+      input.readOnly = same;
+      if (same) { shown = view.machine === null ? '' : fmt3(view.machine); note = '같은 자리'; }
+      else if (raw[1] && view.machine !== null) { shown = fmt3(view.machine); note = `+10\n${raw[1]}`; }
+    } else if (raw[i]) {
+      const p = view.points[j - 1];
+      if (p.ground !== null) { shown = fmt3(p.ground); note = `${p.disp === '초기치' ? '초기치' : `${settleFmtMm(p.disp)} mm`}\n${raw[i]}`; }
+      else note = '후시 먼저';
+    }
+    const conv = shown !== raw[i];
+    if (!focused) { input.value = shown; input.classList.toggle('conv', conv); }
+    // 움직인 mm 만 빨강(±0·+10·초기치는 회색)
+    if (info[j]) { info[j].textContent = note; info[j].className = /^[−+]\d+ mm/.test(note) ? 'mm' : ''; }
+  });
+}
+
+// 칸에 칠 때: 누른 칸만 바꾸고 기계고를 다시 계산해 저장 모양으로 합친다. 후시를 바꾸면 그 기계고를 이어 쓰던 오늘 침하도 같이 바꾼다
+function onSettleCellInput(e) {
+  const pin = drawingState.notes.pins.find((p) => p.id === drawingState.activePinId);
+  const j = Number(e.target.dataset.col);
+  if (!pin || pin.type !== 'G' || !(j >= 0)) return;
+  const raw = settleToday(pin);
+  const oldMachine = raw[0];
+  raw[SETTLE_COLS[j]] = e.target.value.trim();
+  if (j === 0) {
+    const m = rustCore()?.settleMachine ? rustCore().settleMachine('', raw[1]) : null;
+    raw[0] = m === null ? '' : fmt3(m);
+    try { localStorage.setItem(SETTLE_LAST_KEY, JSON.stringify({ date: todayKst(), id: pin.id })); } catch { /* 저장 공간 없음: 마지막 줄 규칙으로 */ }
+  } else if ($('pinSettleSameChk').checked && !raw[1]) {
+    raw[0] = raw[0] || settleInheritMachine(pin);
+  }
+  const text = raw.slice(1).some(Boolean) ? joinStrainCells(raw) : '';   // 기계고만 남은 값은 적은 것으로 치지 않는다
+  updateActivePinText(text, { keepCells: true });
+  if (j === 0 && oldMachine && raw[0] !== oldMachine) settleFollowMachine(pin.id, oldMachine, raw[0]);
+}
+
+function settleFollowMachine(srcId, oldMachine, newMachine) {
+  const today = todayKst();
+  let changed = false;
+  drawingState.notes.pins = drawingState.notes.pins.map((p) => {
+    if (p.type !== 'G' || p.id === srcId || p.date !== today) return p;
+    const c = strainCells(p.text, 'G');
+    if (c[1] !== '' || c[0] !== oldMachine || !newMachine) return p;
+    changed = true;
+    return withSettleInit({ ...p, text: joinStrainCells([newMachine, ...c.slice(1)]) });
+  });
+  if (changed) { markDirty(); renderPagePins(); }
+}
+
+function onSettleSameToggle(e) {
+  const pin = drawingState.notes.pins.find((p) => p.id === drawingState.activePinId);
+  if (!pin || pin.type !== 'G') return;
+  const chk = $('pinSettleSameChk');
+  chk.dataset.off = e.target.checked ? '' : pin.id;   // 끈 것을 기억(빈 동그라미를 다시 그릴 때 저절로 켜지지 않게)
+  const raw = settleToday(pin);
+  if (e.target.checked) { raw[1] = ''; raw[0] = settleInheritMachine(pin); } else raw[0] = '';
+  updateActivePinText(raw.slice(1).some(Boolean) ? joinStrainCells(raw) : '', { keepCells: true });
+  if (!e.target.checked) $('pinCells').querySelector('input[data-col="0"]')?.focus();
+}
+
 // 하중계 칸 입력: 칸을 'a/b/c' 로 합쳐 값으로 저장한다. 한 칸이 6자리(숫자)가 되면 다음 칸으로
 function onStrainCellInput(e) {
+  if (e.target?.dataset?.col !== undefined) { onSettleCellInput(e); return; }
   const inputs = [...$('pinCells').querySelectorAll('input')];
   const i = inputs.indexOf(e.target);
   updateActivePinText(joinStrainCells(inputs.map((x) => x.value)), { keepCells: true });
@@ -2502,6 +2631,8 @@ function renderPinReadings(pin) {
   const extra = typeof familyPinHistory === 'function' ? familyPinHistory(pin, drawingState.familySources || []) : [];
   const t = readingTiles(pin, todayKst(), extra);
   if (isMultiCell(pin.type)) { t.delta = null; t.cumulative = null; }   // 값이 3칸이라 첫 숫자만 비교하면 틀린 변화가 나온다
+  // 침하: 지난 값은 레벨 읽은 값('11.5//1.4/…') 대신 측점별 지반고로 보인다
+  const shown = (text) => (pin.type === 'G' ? settleCalc(text).grounds.map((g, k) => (g === null ? '' : `${'①②③'[k]} ${fmt3(g)}`)).filter(Boolean).join('\n') || text : text);
   $('pinMemoKeyboard').placeholder = t.prev && !t.current ? '오늘 값을 입력하세요' : KEYBOARD_PLACEHOLDER;
   show(box, !!t.prev);
   if (!t.prev) { box.replaceChildren(); return t; }
@@ -2518,9 +2649,9 @@ function renderPinReadings(pin) {
     return d;
   };
   const readings = el('div', 'pin-readings');
-  if (t.sameInitialPrev) readings.append(tile('initial', '초기치·전회', t.prev.text, t.prev.date));
-  else readings.append(tile('initial', '초기치', t.initial.text, t.initial.date), tile('prev', '전회', t.prev.text, t.prev.date));
-  const today = tile(t.current ? 'today' : 'today empty', '오늘', t.current || '—');
+  if (t.sameInitialPrev) readings.append(tile('initial', '초기치·전회', shown(t.prev.text), t.prev.date));
+  else readings.append(tile('initial', '초기치', shown(t.initial.text), t.initial.date), tile('prev', '전회', shown(t.prev.text), t.prev.date));
+  const today = tile(t.current ? 'today' : 'today empty', '오늘', t.current ? shown(t.current) : '—');
   if (t.delta !== null) today.append(el('span', 'delta', t.delta));
   if (t.cumulative !== null) today.append(el('span', 'cum', `누적 ${t.cumulative}`));
   readings.append(today);
@@ -2531,7 +2662,7 @@ function renderPinReadings(pin) {
   const head = el('div', 'pin-history-head', `지난 기록 ${t.past.length}건`);
   [...t.past].reverse().forEach((h, i, arr) => {
     const li = el('li', i === 0 ? 'pin-hist-row last' : 'pin-hist-row');
-    li.append(el('span', 'd', h.date ? `${h.date.replace(/-/g, '.')}${weekdayOf(h.date)}` : '날짜 모름'), el('b', 'v', h.text), el('span', 'who', h.author || ''));
+    li.append(el('span', 'd', h.date ? `${h.date.replace(/-/g, '.')}${weekdayOf(h.date)}` : '날짜 모름'), el('b', 'v', shown(h.text)), el('span', 'who', h.author || ''));
     if (i === arr.length - 1 && arr.length > 1) li.append(el('span', 'tag', '초기치'));
     list.append(li);
   });
@@ -2544,6 +2675,7 @@ function renderPinReadings(pin) {
 function renderPinFix(pin, t) {
   const box = $('pinFix');
   if (!box) return;
+  if (pin.type === 'G') { show(box, false); box.replaceChildren(); return; }   // 침하는 칸마다 숫자(오타 제안 규칙이 '값 두 개'로 잘못 본다)
   const value = t?.current || '';
   const prev = t?.prev?.text || '';
   const res = value ? rustCore()?.valueFix(value, prev) ?? null : null;
@@ -2587,12 +2719,14 @@ function replaceActivePinText(newText) {
   if (!pin) return null;
   const moved = typeof pushPinHistory === 'function' ? pushPinHistory(pin, newText, todayKst()) : { ...pin, text: newText };
   // 값을 적은 사람이 author: 남이 찍어 둔 동그라미(계측용 도면)에 내가 값을 적으면 내 실시간 줄·홈 최근 입력에 들어가게
-  const next = { ...moved, author: $('user')?.value || moved.author || '' };
+  const authored = { ...moved, author: $('user')?.value || moved.author || '' };
+  const next = typeof withSettleInit === 'function' ? withSettleInit(authored) : authored;   // 침하: 초기치를 따로 남긴다(history 는 20개까지만)
   drawingState.notes.pins = drawingState.notes.pins.map((p) => (p === pin ? next : p));
   return next;
 }
 
 function closePinMemoBox() {
+  if ($('pinCells').contains(document.activeElement)) document.activeElement.blur();   // 숨은 칸이 포커스를 쥔 채 남지 않게
   const wasEditing = !!drawingState.activePinId;
   drawingState.activePinId = null;
   setKeypadOpen(false);
@@ -2612,7 +2746,8 @@ function updateActivePinText(newText, { keepCells = false } = {}) {
   $('pinMemoDisplay').textContent = newText;
   $('pinMemoKeyboard').value = newText;
   $('pinMemoKeyboard').dataset.stale = '';
-  if (isMultiCell(pin.type) && !keepCells) strainCells(newText, pin.type).forEach((c, i) => { $('pinCells').children[i].value = c; });   // 손글씨 판독 등 칸 밖에서 들어온 값
+  if (pin.type === 'G') renderSettleCells(next);
+  else if (isMultiCell(pin.type) && !keepCells) strainCells(newText, pin.type).forEach((c, i) => { $('pinCells').children[i].value = c; });   // 손글씨 판독 등 칸 밖에서 들어온 값
   renderPinFix(next, renderPinReadings(next));
   refreshLevelButtons(next);
   renderPagePins();
@@ -2823,6 +2958,17 @@ function applyOcrTextAndClose(text) {
   const clean = String(text || '').trim();
   if (!clean) return;
   const pin = drawingState.notes.pins.find((p) => p.id === drawingState.activePinId);
+  if (pin && pin.type === 'G') {
+    // 침하: 판독한 값은 후시·①②③ 중 첫 빈 칸부터(같은 자리면 후시 칸은 건너뜀), 기계고는 다시 계산
+    const raw = settleToday(pin);
+    const same = $('pinSettleSameChk').checked;
+    const placed = placeOcrInCells(same ? raw.slice(2) : raw.slice(1), clean);
+    const next = same ? [raw[0] || settleInheritMachine(pin), '', ...placed] : ['', ...placed];
+    if (!same) { const m = rustCore()?.settleMachine ? rustCore().settleMachine('', next[1]) : null; next[0] = m === null ? '' : fmt3(m); }
+    updateActivePinText(next.slice(1).some(Boolean) ? joinStrainCells(next) : '');
+    $('ocrPadDialog').close();
+    return;
+  }
   if (pin && isMultiCell(pin.type)) {
     // 변형률계: 판독한 값은 오늘 적던 칸 다음의 첫 빈 칸에 넣는다(다 찼으면 마지막 칸을 바꾼다)
     updateActivePinText(joinStrainCells(placeOcrInCells(strainCells(pin.date === todayKst() ? pin.text : '', pin.type), clean)));
@@ -3076,7 +3222,8 @@ function annotationBounds(pins, strokes, widthPx, heightPx, measure) {
     const cx = pin.x * widthPx;
     const cy = pin.y * heightPx;
     add(cx - pinPad, cy - pinPad, cx + pinPad, cy + pinPad);
-    const b = item.rows ? (itemHasTag(item) ? annGroupBox(item, measure, widthPx, heightPx) : null) : (pin.text ? annTagBox(pin, measure(pin.text), widthPx, heightPx) : null);
+    const tagText = pinTagText(pin);
+    const b = item.rows ? (itemHasTag(item) ? annGroupBox(item, measure, widthPx, heightPx) : null) : (tagText ? annTagBox(pin, measure(tagText), widthPx, heightPx) : null);
     if (b) add(b.x - 1, b.y - 1, b.x + b.w + 1, b.y + b.h + 1);
   }
   if (x0 === Infinity) return null;
@@ -3215,9 +3362,10 @@ function renderPageAnnotationsPng(pageIndex1Based, widthPx, heightPx, onlyType =
 
     if (item.rows) {
       if (itemHasTag(item)) drawGroupTag(ctx, item, annGroupBox(item, (t) => { ctx.font = ANN_TAG_FONT; return ctx.measureText(t).width; }, widthPx, heightPx));
-    } else if (pin.text) {
+    } else if (pinTagText(pin)) {
+      const tagText = pinTagText(pin);
       ctx.font = ANN_TAG_FONT;
-      const b = annTagBox(pin, ctx.measureText(pin.text).width, widthPx, heightPx);
+      const b = annTagBox(pin, ctx.measureText(tagText).width, widthPx, heightPx);
 
       ctx.fillStyle = 'rgba(27, 42, 87, 0.94)';
       ctx.beginPath();
@@ -3227,7 +3375,7 @@ function renderPageAnnotationsPng(pageIndex1Based, widthPx, heightPx, onlyType =
       ctx.fillStyle = '#FFFFFF';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(pin.text, b.x + ANN_TAG_PAD_X, b.y + b.h / 2);
+      ctx.fillText(tagText, b.x + ANN_TAG_PAD_X, b.y + b.h / 2);
     }
   });
 
@@ -3829,6 +3977,21 @@ function initDrawingModule() {
   $('pinMemoOpenPad').addEventListener('click', openHandwritingOcrPad);
   $('pinMemoKeyboard').addEventListener('input', (e) => updateActivePinText(e.target.value));
   $('pinCells').addEventListener('input', onStrainCellInput);
+  // 침하: 칸을 누르면 읽은 값으로 바꿔 고치고, 벗어나면 기계고·지반고로 다시 보인다
+  $('pinCells').addEventListener('focusin', (e) => {
+    const j = e.target?.dataset?.col;
+    const pin = drawingState.notes.pins.find((p) => p.id === drawingState.activePinId);
+    if (j === undefined || !pin || pin.type !== 'G' || e.target.readOnly) return;
+    e.target.value = settleToday(pin)[SETTLE_COLS[Number(j)]];
+    e.target.classList.remove('conv');
+    e.target.select?.();
+  });
+  $('pinCells').addEventListener('focusout', (e) => {
+    if (e.target?.dataset?.col === undefined) return;
+    // 다음 칸으로 포커스가 옮겨진 뒤에 그린다. 그때 열려 있는 동그라미로 그린다(닫힌 뒤 다른 동그라미를 열며 포커스가 빠지면 그 동그라미 칸을 옛 값으로 덮던 문제)
+    setTimeout(() => renderSettleCells(drawingState.notes.pins.find((p) => p.id === drawingState.activePinId)), 0);
+  });
+  $('pinSettleSameChk').addEventListener('change', onSettleSameToggle);
   $('pinCells').addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
     const inputs = [...$('pinCells').querySelectorAll('input')];

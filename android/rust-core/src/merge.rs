@@ -183,6 +183,12 @@ fn merge_pin(mine: &Value, theirs: &Value) -> Value {
     if loser_has && Some(date_of(loser)) != win_date {
         parts.push(entry_of(loser));
     }
+    // 침하(G) 초기치(web/settle.js settleInit): history 가 20개로 잘려도 첫 측정값이 남게 따로 둔 것. 내 쪽에 없으면 그쪽 것을 받는다
+    if mine.get("settleInit").is_none() {
+        if let Some(init) = theirs.get("settleInit") {
+            set(&mut out, "settleInit", dup(init));
+        }
+    }
     let had_key = mine.get("history").is_some() || theirs.get("history").is_some();
     let history = union_history(parts, win_date.as_deref());
     if had_key || !history.is_empty() {
@@ -302,6 +308,17 @@ mod tests {
         assert_eq!((s(a, "text"), s(a, "author")), ("3", "김"));
         assert_eq!(hist(a), [("2026-11-17".into(), "1".into()), ("2026-11-18".into(), "2".into())]);
         assert_eq!(s(&history_of(a)[1], "author"), "박");
+    }
+
+    #[test]
+    fn settle_init_kept_from_theirs_when_mine_lacks_it() {
+        let theirs = r#"[{"id":"g","text":"11.5/1.5/1.4//","date":"2026-12-10","settleInit":[{"g":10.059,"d":"2026-10-12"},null,null]}]"#;
+        let out = run(r#"[{"id":"g","text":"","date":"2026-12-10"}]"#, theirs);
+        let init = pin(&out, "g").get("settleInit").and_then(Value::as_arr).expect("settleInit");
+        assert_eq!(init.len(), 3);
+        // 내 쪽에 있으면 내 것 그대로
+        let out = run(r#"[{"id":"g","text":"","settleInit":[]}]"#, theirs);
+        assert_eq!(pin(&out, "g").get("settleInit").and_then(Value::as_arr).map(|a| a.len()), Some(0));
     }
 
     #[test]
