@@ -735,6 +735,24 @@ pub fn settle_disp_mm(ground_m: f64, initial_m: f64) -> f64 {
     ((ground_m - initial_m) * 1000.0).round()
 }
 
+/// 침하 '다시 재보세요' 판정: 이웃 핀 높이차(이웃 전시의 차)가 지난번보다 warn_m(m) 넘게 바뀐 칸.
+/// 반환 = 주황으로 표시할 전시 타일 번호(2 = ①②쌍이 어긋남 → ②, 3 = ②③쌍 → ③), 없으면 -1.
+/// c1~c3 = 오늘 전시①②③(m), p1~p3 = 지난번 전시①②③(m). NaN(아직 안 적은 칸)인 쌍은 판정에서 뺀다.
+/// ponytail: 임시 기준 10mm(web SETTLE_REL_WARN_MM). 현장별 관리기준이 나오면 그 값으로.
+pub fn settle_suspect(c1: f64, c2: f64, c3: f64, p1: f64, p2: f64, p3: f64, warn_m: f64) -> i32 {
+    let off = |ca: f64, cb: f64, pa: f64, pb: f64| -> bool {
+        ca.is_finite() && cb.is_finite() && pa.is_finite() && pb.is_finite()
+            && ((cb - ca) - (pb - pa)).abs() > warn_m
+    };
+    if off(c1, c2, p1, p2) {
+        2
+    } else if off(c2, c3, p2, p3) {
+        3
+    } else {
+        -1
+    }
+}
+
 /// 침하 도근점 가정 표고(m). 회사 지표침하계 엑셀 Q7 = 10 (2026-12-10 사용자: 모든 현장 10 고정)
 pub const SETTLE_BENCH_M: f64 = 10.0;
 
@@ -760,6 +778,11 @@ pub extern "C" fn wasm_settle_ground(machine_m: f64, fs_m: f64) -> f64 {
 #[no_mangle]
 pub extern "C" fn wasm_settle_disp_mm(ground_m: f64, initial_m: f64) -> f64 {
     settle_disp_mm(ground_m, initial_m)
+}
+
+#[no_mangle]
+pub extern "C" fn wasm_settle_suspect(c1: f64, c2: f64, c3: f64, p1: f64, p2: f64, p3: f64, warn_m: f64) -> i32 {
+    settle_suspect(c1, c2, c3, p1, p2, p3, warn_m)
 }
 
 #[no_mangle]
@@ -839,6 +862,20 @@ mod pin_rule_tests {
         assert!(settle_ground(f64::NAN, 1.0).is_nan());
         assert!(settle_ground(11.0, f64::INFINITY).is_nan());
         assert!(settle_disp_mm(10.0, f64::NAN).is_nan());
+    }
+
+    // 다시 재보세요 판정: ②를 크게 틀리면 ①②쌍이 먼저 어긋나 ②(2)로 잡힌다.
+    #[test]
+    fn settle_suspect_flags_jumped_neighbor() {
+        let w = 0.010;
+        // 지난번 전시 1.44/1.459/1.487, 오늘 1.510/1.940/1.555 → ② 크게 틀림
+        assert_eq!(settle_suspect(1.510, 1.940, 1.555, 1.44, 1.459, 1.487, w), 2);
+        // 정상 범위면 -1
+        assert_eq!(settle_suspect(1.510, 1.526, 1.555, 1.44, 1.459, 1.487, w), -1);
+        // 아직 안 적은 칸(NaN)은 그 쌍을 빼므로 -1
+        assert_eq!(settle_suspect(1.510, f64::NAN, 1.555, 1.44, 1.459, 1.487, w), -1);
+        // 지난번이 없으면(NaN) 판정 안 함
+        assert_eq!(settle_suspect(1.510, 1.940, 1.555, f64::NAN, f64::NAN, f64::NAN, w), -1);
         assert!(wasm_settle_ground(f64::NAN, 1.0).is_nan());
     }
 }

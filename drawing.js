@@ -2469,15 +2469,13 @@ const activeSettlePin = () => { const p = drawingState.notes.pins.find((x) => x.
 
 // 지난번 측정보다 이웃 핀 높이차가 크게 바뀐 칸(①②③ 중 하나) → 타일 번호, 없으면 -1
 function settleSuspect(pin, raw) {
-  const warn = SETTLE_REL_WARN_MM / 1000;
-  const cur = [2, 3, 4].map((i) => (raw[i] === '' ? null : Number(raw[i])));
+  const cur = [2, 3, 4].map((i) => raw[i]);   // 오늘 전시①②③(문자), 판정은 Rust 가 NaN 으로 거른다
   const today = todayKst();
   const past = (Array.isArray(pin.history) ? pin.history : []).filter((h) => h && h.text && String(h.date || '') < today).sort((a, b) => (String(a.date) < String(b.date) ? -1 : 1));
   const prevText = (pin.text && String(pin.date || '') < today) ? pin.text : past.length ? past[past.length - 1].text : null;
   if (!prevText) return -1;
-  const pf = settleCalc(prevText).fs.map((f) => (f === '' ? null : Number(f)));
-  const off = [[0, 1], [1, 2]].map(([a, b]) => cur[a] !== null && cur[b] !== null && pf[a] !== null && pf[b] !== null && Math.abs((cur[b] - cur[a]) - (pf[b] - pf[a])) > warn);
-  return off[0] ? 2 : off[1] ? 3 : -1;   // 어긋난 쌍의 뒤 핀(②가 틀리면 두 쌍 다 어긋나 ②)
+  const prev = settleCalc(prevText).fs;   // 지난번 전시①②③
+  return rustCore().settleSuspect(cur, prev, SETTLE_REL_WARN_MM / 1000);   // 판단은 Rust lib.rs settle_suspect
 }
 
 // 숫자판 DOM 을 한 번만 만든다(타일·안내·입력줄·숫자판·버튼)

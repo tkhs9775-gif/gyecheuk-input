@@ -500,6 +500,19 @@
     if (wasm && typeof wasm.wasm_settle_disp_mm === 'function') return finiteOrNull(wasm.wasm_settle_disp_mm(g, i));
     return Number.isFinite(g) && Number.isFinite(i) ? Math.round((g - i) * 1000) : null;
   }
+  // 침하 '다시 재보세요' 판정(Rust settle_suspect). cur/prev = 전시①②③(m), warnM = 기준(m).
+  // 반환 = 주황 전시 타일 번호(2=②, 3=③) 또는 -1. wasm 없으면 같은 규칙의 JS 로.
+  function rustSettleSuspect(cur, prev, warnM) {
+    const c = (cur || []).map(numOrNaN);
+    const p = (prev || []).map(numOrNaN);
+    const w = Number(warnM);
+    if (wasm && typeof wasm.wasm_settle_suspect === 'function') {
+      return wasm.wasm_settle_suspect(c[0], c[1], c[2], p[0], p[1], p[2], w);
+    }
+    const off = (a, b) => Number.isFinite(c[a]) && Number.isFinite(c[b]) && Number.isFinite(p[a]) && Number.isFinite(p[b])
+      && Math.abs((c[b] - c[a]) - (p[b] - p[a])) > w;
+    return off(0, 1) ? 2 : off(1, 2) ? 3 : -1;
+  }
 
   // 2026-11-18: 다시 볼 때·임시저장·기기 id 판단(Rust resume.rs·lock.rs). wasm 이 아직 없으면 같은 규칙의 JS 로 판단
   // 글자열 묶음 = 글자열마다 [길이 아래 16비트][길이 위 16비트][UTF-16 글자들] (apps-script/Code.gs rustLock 과 같은 모양)
@@ -720,7 +733,7 @@
     pinValueCells: rustPinValueCells,
     pinValuesOnDrawing: rustPinValuesOnDrawing,
     settleGround: rustSettleGround, settleMachine: rustSettleMachine,
-    settleDispMm: rustSettleDispMm,
+    settleDispMm: rustSettleDispMm, settleSuspect: rustSettleSuspect,
     liveSendWaitMs: rustLiveSendWaitMs,
     ensure: ensureRustWasm,
     ensureRustWasm,
