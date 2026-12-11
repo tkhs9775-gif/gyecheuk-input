@@ -907,6 +907,46 @@ body.cad-open { overflow: hidden; }
 .pin-settle-same { display: flex; align-items: center; gap: 8px; min-height: 44px; margin-top: 6px; font-size: 14px; font-weight: 700; color: #10264F; }
 .pin-settle-same input { width: 22px; height: 22px; }
 .pin-settle-same.hidden, .pin-settle-info.hidden { display: none; }
+
+/* 침하(G) 화면 숫자판(2026-12-11, _mock/settle-memo.html). 침하 메모에서는 폰 자판·손글씨·키보드 칸을 접는다 */
+.pin-memo-box.settle-mode .pin-memo-hint,
+.pin-memo-box.settle-mode .pin-memo-display,
+.pin-memo-box.settle-mode > .row,
+.pin-memo-box.settle-mode .pin-fix { display: none; }
+.pin-settle-pad.hidden { display: none; }
+.pin-settle-pad { -webkit-tap-highlight-color: transparent; }
+.pin-settle-pad .settle-strip { display: flex; align-items: center; gap: 4px; font-size: 11px; color: #5A6B85; margin: 6px 0 4px 82px; }
+.pin-settle-pad .settle-strip .wall { width: 8px; height: 12px; background: repeating-linear-gradient(45deg, #5A6B85 0 2px, #C9D6E8 2px 4px); }
+.pin-settle-pad .settle-strip .line { flex: 1; border-top: 2px dashed #C9D6E8; }
+.pin-settle-pad .settle-tiles { display: flex; gap: 6px; }
+.pin-settle-pad .settle-tile { flex: 1 1 0; min-width: 0; border: 2px solid #C9D6E8; border-radius: 12px; padding: 6px 2px 5px; text-align: center; background: #fff; font-family: inherit; cursor: pointer; }
+.pin-settle-pad .settle-tile.bs { flex: 0 0 76px; }
+.pin-settle-pad .settle-tile .n { display: block; font-size: 12px; font-weight: 700; color: #5A6B85; }
+.pin-settle-pad .settle-tile .v { display: block; font-size: 18px; font-weight: 800; min-height: 24px; color: #10264F; font-variant-numeric: tabular-nums; }
+.pin-settle-pad .settle-tile .mm { display: block; font-size: 13px; font-weight: 800; min-height: 17px; color: #8A97AB; }
+.pin-settle-pad .settle-tile.bs .mm { font-size: 10px; font-weight: 600; }
+.pin-settle-pad .settle-tile .mm.move { color: #C0392B; }
+.pin-settle-pad .settle-tile.now { border-color: #1F62A8; background: #EEF4FC; box-shadow: 0 0 0 3px rgba(31, 98, 168, .15); }
+.pin-settle-pad .settle-tile.inh { background: #E8EEF5; }
+.pin-settle-pad .settle-tile.inh .v { color: #5A6B85; font-size: 16px; }
+.pin-settle-pad .settle-tile.warn { border-color: #D9822B; background: #FFF7EC; }
+.pin-settle-pad .settle-guide { margin: 12px 0 6px; text-align: center; font-size: 16px; font-weight: 700; min-height: 22px; color: #10264F; }
+.pin-settle-pad .settle-guide small { display: block; font-size: 13px; font-weight: 600; color: #5A6B85; margin-top: 2px; }
+.pin-settle-pad .settle-guide.warn { color: #B4621A; }
+.pin-settle-pad .settle-guide.ok { color: #1E7D45; }
+.pin-settle-pad .settle-entry { text-align: center; font-size: 44px; font-weight: 800; letter-spacing: 2px; height: 60px; line-height: 60px; color: #10264F; font-variant-numeric: tabular-nums; }
+.pin-settle-pad .settle-entry .ph { color: #C9D6E8; }
+.pin-settle-pad .settle-pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 6px; }
+.pin-settle-pad .settle-pad button { height: 58px; border: none; border-radius: 12px; background: #EEF2F7; font-size: 26px; font-weight: 800; color: #10264F; font-family: inherit; }
+.pin-settle-pad .settle-pad button:active { background: #C9D6E8; }
+.pin-settle-pad .settle-pad .del { font-size: 20px; color: #5A6B85; }
+.pin-settle-pad .settle-pad .settle-go { background: #1F62A8; color: #fff; font-size: 18px; }
+.pin-settle-pad .settle-pad .settle-go:disabled { background: #C9D6E8; }
+.pin-settle-pad .settle-aux { display: flex; gap: 8px; margin-top: 10px; }
+.pin-settle-pad .settle-aux button { flex: 1; height: 44px; border-radius: 10px; font-size: 14px; font-weight: 700; font-family: inherit; }
+.pin-settle-pad .settle-aux .settle-move { border: 1px solid #1F62A8; background: #fff; color: #1F62A8; }
+.pin-settle-pad .settle-aux .settle-next { border: none; background: #1E7D45; color: #fff; }
+.pin-settle-pad .settle-aux button:disabled { opacity: .35; }
 .pdf-pin-tag.settle { max-width: none; }
 .pin-settle-info span { white-space: pre-line; }
 .settle-mode .pin-reading .value { font-size: 15px; white-space: pre-line; overflow-wrap: normal; }

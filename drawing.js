@@ -2342,7 +2342,7 @@ const levelButtonText = (row) => `${row.level ?? ''}단${rowCells(row.pin).some(
 
 function renderPinGroupUi(pin) {
   const grouped = GROUP_TYPES.includes(pin.type);
-  const strain = isMultiCell(pin.type);   // 칸 3개로 적는 계측기(하중계)
+  const strain = isMultiCell(pin.type) && pin.type !== 'G';   // 칸으로 적는 계측기(하중계). 침하(G)는 5칸이지만 화면 숫자판(pinSettlePad)으로 따로 그린다
   const item = grouped ? itemOfPin(pin) : null;
   // 단 선택줄: 단마다 '1단 값' 버튼, 마지막에 ＋단(다음 단 추가)
   const levels = $('pinLevels');
@@ -2369,15 +2369,16 @@ function renderPinGroupUi(pin) {
   }
   // 하중계: 키보드 칸 대신 칸 3개. 침하: 후시·①②③ 4칸 + 같은 자리 + 칸 밑 ±mm
   const settle = pin.type === 'G';
-  $('pinMemoBox').classList.toggle('settle-mode', settle);
-  if (settle) setSettleInputs();
+  $('pinMemoBox').classList.toggle('settle-mode', settle);   // 침하는 화면 숫자판만 — 폰 자판·손글씨·키보드 칸을 CSS 로 접는다
+  if (settle) { setSettlePad(); settleResetCursor(pin); }
   else if (strain) setCellInputs(pin.type);
   show($('pinCells'), strain);
-  show($('pinCellHeads'), settle || (strain && !!CELL_LABELS[pin.type]));
+  show($('pinCellHeads'), strain && !!CELL_LABELS[pin.type]);
   show($('pinSettleSame'), false);
-  show($('pinSettleInfo'), settle);
+  show($('pinSettleInfo'), false);
+  show($('pinSettlePad'), settle);
   $('pinMemoBox').classList.toggle('strain-mode', strain);   // 변형률계는 칸으로 적으므로 안내 글·손글씨 칸을 접어 상자를 작게
-  show($('pinMemoKeyboard'), !strain);
+  show($('pinMemoKeyboard'), !strain && !settle);
   $('pinMemoOpenPad').textContent = strain ? '✍️ 손글씨로 입력 — 빈 칸에 차례로 들어갑니다' : '✍️ 펜 필기(OCR)';
   if (settle) renderSettleCells(pin);
   else if (strain) strainCells(pin.text, pin.type).forEach((c, i) => { $('pinCells').children[i].value = c; });
@@ -2422,16 +2423,22 @@ function setCellInputs(type) {
   }));
 }
 
-// ---------- 침하(G) 메모 상자(2026-12-10 사용자 결정) ----------
-// 칸 4개 = 후시·전시①②③, 레벨에서 읽은 숫자 그대로 친다. 칸을 벗어나면(메모를 내리고 다시 열어도) 후시 칸은 기계고(10+후시), 전시 칸은 지반고로
-// 바뀌어 보이고, 칸 밑에 초기치 대비 ±mm 와 읽은 값이 작게 나온다. 칸을 누르면 다시 읽은 값으로 바뀌어 고친다.
-// 같은 날 두 번째 침하부터 '같은 자리'(기본 켬): 후시를 안 적고 그날 마지막으로 후시를 적은 침하의 기계고를 이어 쓴다. 레벨을 옮겼으면 끄고 후시를 적는다.
-// 저장 'a/b/c/d/e' = 기계고(계산해 넣음)/후시(같은 자리면 빈칸)/전시①②③ — 2.50 PC 도 그대로 읽는 모양. 계산은 settle.js → Rust
-const SETTLE_COLS = [1, 2, 3, 4];   // 칸 j → 저장 칸 번호
+// ---------- 침하(G) 메모 상자: 화면 안 숫자판(2026-12-11 사용자 결정, _mock/settle-memo.html) ----------
+// 폰 자판을 띄우지 않고 화면 숫자판으로 친다. 위 4타일 = 후시·전시①②③(읽은 값 그대로 + 초기치 대비 ±mm). 숫자 4개를 누르면 d.ddd 로 다음 칸 자동.
+// 같은 날 두 번째 침하부터 후시는 그날 직전 침하의 기계고를 이어 쓰고(이어씀 타일), [레벨 옮겼어요]를 누르면 끊고 후시를 새로 친다.
+// 이웃 핀 높이차가 지난번보다 10mm(SETTLE_REL_WARN_MM, 임시) 넘게 바뀐 칸은 주황으로, 다 넣은 뒤 그 칸을 다시 넣게 안내한다.
+// 저장 'a/b/c/d/e' = 기계고/후시/전시①②③ 그대로(계산·PC·엑셀은 settle.js → Rust, 안 바뀜).
+const SETTLE_COLS = [1, 2, 3, 4];   // 타일 i → 저장 칸 번호(1 후시, 2~4 전시 ①②③)
 const SETTLE_LAST_KEY = 'gyecheuk_settle_last';   // { date, id }: 오늘 마지막으로 후시를 적은 침하
+const SETTLE_NAMES = ['후시', '①', '②', '③'];
+const SETTLE_POS = ['', '(벽 쪽)', '(가운데)', '(바깥)'];
+const SETTLE_REL_WARN_MM = 10;   // 임시값: 이웃 핀 높이차가 지난번보다 이보다 크게 바뀌면 그 칸 주황
 const fmt3 = (v) => (v === null || v === undefined ? '' : Number(v).toFixed(3));
 const settleToday = (pin) => strainCells(pin.date === todayKst() ? pin.text : '', 'G');   // 지난 날 값은 칸에 남기지 않는다(옛 전시가 오늘 값으로 섞이지 않게)
 const settleHasBs = (p) => strainCells(p.text, 'G')[1] !== '';
+let settleCur = 0;              // 지금 치는 타일(0~3), -1 = 다 넣음
+let settleTyped = '';           // 치는 중인 숫자(최대 4개)
+let settleInheritOffId = null;  // [레벨 옮겼어요]를 누른 침하(그 동그라미는 이어쓰지 않는다)
 
 function settleInheritMachine(pin) {
   const today = todayKst();
@@ -2443,73 +2450,139 @@ function settleInheritMachine(pin) {
   return fmt3(settleCalc(src.text).machine);
 }
 
-function setSettleInputs() {
-  const box = $('pinCells');
-  if (box.dataset.key === 'G') return;
-  box.dataset.key = 'G';
-  const labels = ['후시', '①', '②', '③'];
-  $('pinCellHeads').replaceChildren(...labels.map((label) => { const d = document.createElement('span'); d.textContent = label; return d; }));
-  box.setAttribute('aria-label', '침하 값 4칸(후시·전시 ①②③)');
-  box.classList.remove('five');
-  box.replaceChildren(...labels.map((label, j) => {
-    const input = document.createElement('input');
-    Object.assign(input, { type: 'text', inputMode: 'decimal', maxLength: 8, autocomplete: 'off', placeholder: label });
-    input.dataset.col = String(j);
-    input.setAttribute('aria-label', j ? `전시 ${label}` : '후시');
-    return input;
-  }));
-  $('pinSettleInfo').replaceChildren(...labels.map(() => document.createElement('span')));
-}
-
-// 칸·같은 자리·칸 밑 글을 지금 값으로 다시 그린다(누르고 있는 칸은 건드리지 않는다)
-function renderSettleCells(pin) {
-  if (!pin || pin.type !== 'G' || pin.id !== drawingState.activePinId) return;
+// 같은 자리(후시 이어 쓰기)인가: 저장에 기계고만 있거나 / 빈 동그라미인데 이어쓸 기계고가 있고 [레벨 옮겼어요]를 안 눌렀을 때
+function settleSameOn(pin) {
   const raw = settleToday(pin);
-  const inherit = settleInheritMachine(pin);
   const sameStored = raw[1] === '' && raw[0] !== '';
   const blank = raw.slice(1).every((c) => !c);
-  const chk = $('pinSettleSameChk');
-  const same = sameStored || (blank && !!inherit && chk.dataset.off !== pin.id);
-  show($('pinSettleSame'), sameStored || !!inherit);
-  chk.checked = same;
-  $('pinSettleSameText').textContent = `같은 자리 — 기계고 ${same ? (raw[0] || inherit) : inherit || raw[0]} 이어 쓰기`;
-  const view = settlePoints({ ...pin, text: same && !raw[0] ? `${inherit}/${raw.slice(1).join('/')}` : raw.join('/'), date: todayKst() });
-  const inputs = [...$('pinCells').querySelectorAll('input')];
-  const info = [...$('pinSettleInfo').children];
-  inputs.forEach((input, j) => {
-    const i = SETTLE_COLS[j];
-    const focused = document.activeElement === input;
-    let shown = raw[i];
-    let note = '';
-    if (j === 0) {
-      input.readOnly = same;
-      if (same) { shown = view.machine === null ? '' : fmt3(view.machine); note = '같은 자리'; }
-      else if (raw[1] && view.machine !== null) { shown = fmt3(view.machine); note = `+10\n${raw[1]}`; }
-    } else if (raw[i]) {
-      const p = view.points[j - 1];
-      if (p.ground !== null) { shown = fmt3(p.ground); note = `${p.disp === '초기치' ? '초기치' : `${settleFmtMm(p.disp)} mm`}\n${raw[i]}`; }
-      else note = '후시 먼저';
-    }
-    const conv = shown !== raw[i];
-    if (!focused) { input.value = shown; input.classList.toggle('conv', conv); }
-    // 움직인 mm 만 빨강(±0·+10·초기치는 회색)
-    if (info[j]) { info[j].textContent = note; info[j].className = /^[−+]\d+ mm/.test(note) ? 'mm' : ''; }
-  });
+  return sameStored || (blank && !!settleInheritMachine(pin) && settleInheritOffId !== pin.id);
 }
 
-// 칸에 칠 때: 누른 칸만 바꾸고 기계고를 다시 계산해 저장 모양으로 합친다. 후시를 바꾸면 그 기계고를 이어 쓰던 오늘 침하도 같이 바꾼다
-function onSettleCellInput(e) {
-  const pin = drawingState.notes.pins.find((p) => p.id === drawingState.activePinId);
-  const j = Number(e.target.dataset.col);
-  if (!pin || pin.type !== 'G' || !(j >= 0)) return;
+function settleFirstEmpty(pin) {
+  const raw = settleToday(pin);
+  const start = settleSameOn(pin) ? 1 : 0;
+  for (let i = start; i < 4; i += 1) if (!raw[SETTLE_COLS[i]]) return i;
+  return -1;
+}
+const settleResetCursor = (pin) => { settleCur = settleFirstEmpty(pin); settleTyped = ''; };
+const activeSettlePin = () => { const p = drawingState.notes.pins.find((x) => x.id === drawingState.activePinId); return p && p.type === 'G' ? p : null; };
+
+// 지난번 측정보다 이웃 핀 높이차가 크게 바뀐 칸(①②③ 중 하나) → 타일 번호, 없으면 -1
+function settleSuspect(pin, raw) {
+  const warn = SETTLE_REL_WARN_MM / 1000;
+  const cur = [2, 3, 4].map((i) => (raw[i] === '' ? null : Number(raw[i])));
+  const today = todayKst();
+  const past = (Array.isArray(pin.history) ? pin.history : []).filter((h) => h && h.text && String(h.date || '') < today).sort((a, b) => (String(a.date) < String(b.date) ? -1 : 1));
+  const prevText = (pin.text && String(pin.date || '') < today) ? pin.text : past.length ? past[past.length - 1].text : null;
+  if (!prevText) return -1;
+  const pf = settleCalc(prevText).fs.map((f) => (f === '' ? null : Number(f)));
+  const off = [[0, 1], [1, 2]].map(([a, b]) => cur[a] !== null && cur[b] !== null && pf[a] !== null && pf[b] !== null && Math.abs((cur[b] - cur[a]) - (pf[b] - pf[a])) > warn);
+  return off[0] ? 2 : off[1] ? 3 : -1;   // 어긋난 쌍의 뒤 핀(②가 틀리면 두 쌍 다 어긋나 ②)
+}
+
+// 숫자판 DOM 을 한 번만 만든다(타일·안내·입력줄·숫자판·버튼)
+function setSettlePad() {
+  const pad = $('pinSettlePad');
+  if (pad.dataset.built === '1') return;
+  pad.dataset.built = '1';
+  pad.innerHTML = '<div class="settle-strip"><span class="wall"></span>벽<span class="line"></span>바깥</div>'
+    + '<div class="settle-tiles" role="group" aria-label="후시·전시 ①②③"></div>'
+    + '<div class="settle-guide" role="status" aria-live="polite"></div><div class="settle-entry" aria-live="polite"></div>'
+    + '<div class="settle-pad" role="group" aria-label="숫자판"></div>'
+    + '<div class="settle-aux"><button type="button" class="settle-move">레벨 옮겼어요 · 후시 새로</button>'
+    + '<button type="button" class="settle-next">다음 동그라미 →</button></div>';
+  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'del', '0', 'go'];
+  pad.querySelector('.settle-pad').innerHTML = keys.map((k) =>
+    `<button type="button" data-k="${k}" class="${k === 'go' ? 'settle-go' : k === 'del' ? 'del' : ''}" aria-label="${k === 'del' ? '지우기' : k === 'go' ? '넣기' : k}">${k === 'del' ? '⌫' : k === 'go' ? '넣기' : k}</button>`).join('');
+  pad.querySelector('.settle-pad').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) settlePadKey(b.dataset.k); });
+  pad.querySelector('.settle-tiles').addEventListener('click', (e) => {
+    const t = e.target.closest('.settle-tile'); const pin = activeSettlePin(); if (!t || !pin) return;
+    const i = Number(t.dataset.i);
+    if (i === 0 && settleSameOn(pin)) return;   // 이어쓴 후시는 [레벨 옮겼어요]로만 바꾼다
+    settleCur = i; settleTyped = ''; renderSettleCells(pin);
+  });
+  pad.querySelector('.settle-move').addEventListener('click', () => { const p = activeSettlePin(); if (p) settleMove(p); });
+  pad.querySelector('.settle-next').addEventListener('click', () => { const p = activeSettlePin(); if (p) settleNext(p); });
+}
+
+// 타일·안내·입력줄을 지금 값으로 다시 그린다
+function renderSettleCells(pin) {
+  if (!pin || pin.type !== 'G' || pin.id !== drawingState.activePinId) return;
+  const pad = $('pinSettlePad');
+  if (!pad || pad.dataset.built !== '1') return;
+  const raw = settleToday(pin);
+  const inherit = settleInheritMachine(pin);
+  const same = settleSameOn(pin);
+  const view = settlePoints({ ...pin, text: same && !raw[0] ? `${inherit}/${raw.slice(1).join('/')}` : raw.join('/'), date: todayKst() });
+  const suspect = settleSuspect(pin, raw);
+  pad.querySelector('.settle-tiles').innerHTML = SETTLE_NAMES.map((n, i) => {
+    const col = SETTLE_COLS[i];
+    let v = raw[col] || '';
+    let sub = '';
+    let move = false;
+    if (i === 0) {
+      if (same) { v = inherit || raw[0] || ''; sub = '이어씀'; }
+      else if (raw[1] && view.machine !== null) sub = `기계고 ${fmt3(view.machine)}`;
+    } else if (raw[col]) {
+      const p = view.points[i - 1];
+      if (p && p.ground !== null) { sub = p.disp === '초기치' ? '초기치' : `${settleFmtMm(p.disp)} mm`; move = /^[−+]/.test(sub); }
+    }
+    const cls = ['settle-tile', i === 0 ? 'bs' : '', i === settleCur ? 'now' : '', (i === 0 && same) ? 'inh' : '', i === suspect ? 'warn' : ''].filter(Boolean).join(' ');
+    return `<button type="button" class="${cls}" data-i="${i}"><span class="n">${n}</span><span class="v">${v}</span><span class="mm${move ? ' move' : ''}">${sub}</span></button>`;
+  }).join('');
+  const g = pad.querySelector('.settle-guide');
+  if (suspect > 0 && settleCur === -1) {
+    g.className = 'settle-guide warn';
+    g.innerHTML = `${SETTLE_NAMES[suspect]} 값이 지난번과 많이 달라요<small>${SETTLE_NAMES[suspect]} 칸을 눌러 다시 읽은 값을 넣으세요</small>`;
+  } else if (settleCur === -1) {
+    g.className = 'settle-guide ok';
+    const mm = view.points.map((p, k) => (p.ground === null ? '' : `${SETTLE_NAMES[k + 1]} ${settleFmtMm(p.disp)}`)).filter(Boolean).join(' ');
+    g.innerHTML = `다 넣었어요<small>${mm ? `도면에 ${mm} mm 로 표시됩니다` : '도면에 표시됩니다'}</small>`;
+  } else if (settleCur === 0) {
+    g.className = 'settle-guide';
+    g.innerHTML = '도근점에 스태프 → <b>후시</b><small>읽은 숫자 4개만 누르세요 (1.567 → 1 5 6 7)</small>';
+  } else {
+    g.className = 'settle-guide';
+    g.innerHTML = `스태프를 <b>${SETTLE_NAMES[settleCur]} ${SETTLE_POS[settleCur]}</b>에<small>읽은 숫자 4개를 누르면 다음 핀으로 넘어가요</small>`;
+  }
+  const d = (settleTyped + '____').slice(0, 4);
+  pad.querySelector('.settle-entry').innerHTML = settleCur === -1 ? '' : `${d[0]}.${d.slice(1)}`.replace(/_/g, '<span class="ph">0</span>');
+  pad.querySelector('.settle-go').disabled = settleCur === -1 || settleTyped.length === 0;
+  pad.querySelector('.settle-next').disabled = settleCur !== -1;
+  pad.querySelector('.settle-move').disabled = !same;
+}
+
+function settlePadKey(k) {
+  const pin = activeSettlePin();
+  if (!pin) return;
+  if (k === 'del') { settleTyped = settleTyped.slice(0, -1); renderSettleCells(pin); return; }
+  if (k === 'go') { settleCommit(pin); return; }
+  if (settleCur === -1 || settleTyped.length >= 4) return;
+  settleTyped += k;
+  if (settleTyped.length === 4) settleCommit(pin); else renderSettleCells(pin);
+}
+
+function settleCommit(pin) {
+  if (settleCur === -1 || !settleTyped) return;
+  const s = (settleTyped + '000').slice(0, 4);
+  const j = settleCur;
+  settleTyped = '';
+  settleWriteCell(pin, j, `${s[0]}.${s.slice(1)}`);
+  const cur = activeSettlePin() || pin;
+  settleCur = settleFirstEmpty(cur);
+  renderSettleCells(cur);
+}
+
+// 한 칸에 값을 넣는다: 누른 칸만 바꾸고 기계고를 다시 계산해 저장 모양으로 합친다. 후시를 바꾸면 이어 쓰던 오늘 침하도 같이 바꾼다
+function settleWriteCell(pin, j, value) {
   const raw = settleToday(pin);
   const oldMachine = raw[0];
-  raw[SETTLE_COLS[j]] = e.target.value.trim();
+  raw[SETTLE_COLS[j]] = String(value).trim();
   if (j === 0) {
     const m = rustCore()?.settleMachine ? rustCore().settleMachine('', raw[1]) : null;
     raw[0] = m === null ? '' : fmt3(m);
     try { localStorage.setItem(SETTLE_LAST_KEY, JSON.stringify({ date: todayKst(), id: pin.id })); } catch { /* 저장 공간 없음: 마지막 줄 규칙으로 */ }
-  } else if ($('pinSettleSameChk').checked && !raw[1]) {
+  } else if (settleSameOn(pin) && !raw[1]) {
     raw[0] = raw[0] || settleInheritMachine(pin);
   }
   const text = raw.slice(1).some(Boolean) ? joinStrainCells(raw) : '';   // 기계고만 남은 값은 적은 것으로 치지 않는다
@@ -2530,22 +2603,30 @@ function settleFollowMachine(srcId, oldMachine, newMachine) {
   if (changed) { markDirty(); renderPagePins(); }
 }
 
-function onSettleSameToggle(e) {
-  const pin = drawingState.notes.pins.find((p) => p.id === drawingState.activePinId);
-  if (!pin || pin.type !== 'G') return;
-  const chk = $('pinSettleSameChk');
-  chk.dataset.off = e.target.checked ? '' : pin.id;   // 끈 것을 기억(빈 동그라미를 다시 그릴 때 저절로 켜지지 않게)
+// [레벨 옮겼어요]: 이어 쓰기를 끊고 후시를 새로 친다
+function settleMove(pin) {
+  settleInheritOffId = pin.id;
   const raw = settleToday(pin);
-  if (e.target.checked) { raw[1] = ''; raw[0] = settleInheritMachine(pin); } else raw[0] = '';
+  raw[1] = ''; raw[0] = '';   // 기계고(이어쓴 값)·후시를 비워 sameStored 를 끊는다
+  settleCur = 0; settleTyped = '';
   updateActivePinText(raw.slice(1).some(Boolean) ? joinStrainCells(raw) : '', { keepCells: true });
-  if (!e.target.checked) $('pinCells').querySelector('input[data-col="0"]')?.focus();
+  renderSettleCells(activeSettlePin() || pin);   // 바뀐 핀으로 다시 그린다(옛 pin 은 이어쓴 상태로 보임)
+}
+
+// [다음 동그라미]: 오늘 아직 전시를 안 넣은 다음 침하를 연다(없으면 닫는다)
+function settleNext(pin) {
+  const gs = currentPagePins().filter((p) => p.type === 'G').sort((a, b) => (Number(a.num) || 0) - (Number(b.num) || 0));
+  const idx = gs.findIndex((p) => p.id === pin.id);
+  const order = idx < 0 ? gs : [...gs.slice(idx + 1), ...gs.slice(0, idx)];
+  const nextPin = order.find((p) => settleToday(p).slice(2).every((c) => !c));
+  if (nextPin) openPinMemoBox(nextPin.id); else closePinMemoBox();
 }
 
 // 하중계 칸 입력: 칸을 'a/b/c' 로 합쳐 값으로 저장한다. 한 칸이 6자리(숫자)가 되면 다음 칸으로
 function onStrainCellInput(e) {
-  if (e.target?.dataset?.col !== undefined) { onSettleCellInput(e); return; }
   const inputs = [...$('pinCells').querySelectorAll('input')];
   const i = inputs.indexOf(e.target);
+  if (i < 0) return;
   updateActivePinText(joinStrainCells(inputs.map((x) => x.value)), { keepCells: true });
   if (i < inputs.length - 1 && e.target.value.replace(/\D/g, '').length >= 6) inputs[i + 1].focus();
 }
@@ -2961,7 +3042,7 @@ function applyOcrTextAndClose(text) {
   if (pin && pin.type === 'G') {
     // 침하: 판독한 값은 후시·①②③ 중 첫 빈 칸부터(같은 자리면 후시 칸은 건너뜀), 기계고는 다시 계산
     const raw = settleToday(pin);
-    const same = $('pinSettleSameChk').checked;
+    const same = settleSameOn(pin);
     const placed = placeOcrInCells(same ? raw.slice(2) : raw.slice(1), clean);
     const next = same ? [raw[0] || settleInheritMachine(pin), '', ...placed] : ['', ...placed];
     if (!same) { const m = rustCore()?.settleMachine ? rustCore().settleMachine('', next[1]) : null; next[0] = m === null ? '' : fmt3(m); }
@@ -3976,22 +4057,7 @@ function initDrawingModule() {
   $('pinMemoDisplay').addEventListener('click', openHandwritingOcrPad);
   $('pinMemoOpenPad').addEventListener('click', openHandwritingOcrPad);
   $('pinMemoKeyboard').addEventListener('input', (e) => updateActivePinText(e.target.value));
-  $('pinCells').addEventListener('input', onStrainCellInput);
-  // 침하: 칸을 누르면 읽은 값으로 바꿔 고치고, 벗어나면 기계고·지반고로 다시 보인다
-  $('pinCells').addEventListener('focusin', (e) => {
-    const j = e.target?.dataset?.col;
-    const pin = drawingState.notes.pins.find((p) => p.id === drawingState.activePinId);
-    if (j === undefined || !pin || pin.type !== 'G' || e.target.readOnly) return;
-    e.target.value = settleToday(pin)[SETTLE_COLS[Number(j)]];
-    e.target.classList.remove('conv');
-    e.target.select?.();
-  });
-  $('pinCells').addEventListener('focusout', (e) => {
-    if (e.target?.dataset?.col === undefined) return;
-    // 다음 칸으로 포커스가 옮겨진 뒤에 그린다. 그때 열려 있는 동그라미로 그린다(닫힌 뒤 다른 동그라미를 열며 포커스가 빠지면 그 동그라미 칸을 옛 값으로 덮던 문제)
-    setTimeout(() => renderSettleCells(drawingState.notes.pins.find((p) => p.id === drawingState.activePinId)), 0);
-  });
-  $('pinSettleSameChk').addEventListener('change', onSettleSameToggle);
+  $('pinCells').addEventListener('input', onStrainCellInput);   // 하중계 전용(침하는 화면 숫자판, setSettlePad)
   $('pinCells').addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
     const inputs = [...$('pinCells').querySelectorAll('input')];
