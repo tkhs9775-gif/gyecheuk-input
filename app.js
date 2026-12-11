@@ -1172,7 +1172,7 @@ function renderApkNotice() {
   const text = document.createElement('p');
   text.textContent = apkSameVersion()
     ? `알림 모양이 바뀐 새 앱(1.${LATEST_APK})이 나왔습니다. 번호는 같으니 아래 버튼으로 내려받아 덮어 설치해 주세요. 기존 입력은 그대로 남습니다.`
-    : `새 앱(1.${LATEST_APK})이 나왔습니다. 설치하면 도면에서 음성으로 값을 넣을 수 있습니다(🎤 버튼). 기존 입력은 그대로 남습니다.`;
+    : `새 앱(1.${LATEST_APK})이 나왔습니다. 침하(G) 동그라미를 누르면 화면 숫자판으로 값을 넣습니다(폰 자판 안 뜸). 기존 입력은 그대로 남습니다.`;
   if (!apkVersion()) {
     const how = document.createElement('small');
     how.textContent = '관리자에게 받은 설치 파일(APK)을 눌러 덮어 설치하세요.';
