@@ -61,7 +61,13 @@ function startPhoneVoice(stt, seq, hint) {
 window.onPhoneStt = (type, text, code) => {
   const run = voicePhone;
   if (!run || run.seq !== voiceSeq) return;
-  if (type === 'ready') { clearTimeout(run.readyTimer); voiceView('listen', { state: '듣는 중… 말이 끝나면 저절로 넘어갑니다', hint: run.hint }); return; }
+  if (type === 'ready') {
+    clearTimeout(run.readyTimer);
+    // 소음이 이어지면 엔진이 말 끝을 못 찾고 계속 듣는다(가상 폰에서 15초 넘게) → 서버 쪽과 같은 최대 길이에서 끊는다
+    run.readyTimer = setTimeout(() => { if (voicePhone === run) endVoiceRun(); }, VOICE_MAX_MS);
+    voiceView('listen', { state: '듣는 중… 말이 끝나면 저절로 넘어갑니다', hint: run.hint });
+    return;
+  }
   if (type === 'level') { $('voiceMeter').style.setProperty('--lv', (Number(text) || 0).toFixed(2)); return; }
   if (type === 'busy') { voiceView('busy', { state: '알아듣는 중…' }); return; }
   clearTimeout(run.readyTimer);
