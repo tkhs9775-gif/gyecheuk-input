@@ -3,7 +3,7 @@
 // 판단(반경 거르기·현장 이름 → 주소 짐작)은 Rust(nearby.rs): 폰은 wasm(RustCore), PC 는 Tauri 명령. 여기는 지도·목록·입출력만.
 // 현장 좌표: PC 는 인접 건물과 같은 Rust site_point, 폰은 VWorld 주소 검색(JSONP — VWorld 가 CORS 를 안 열어 둠). 키는 중계 서버(/bldg vkey)가 접속 코드를 보고 준다.
 // 주차장 자료: ① 카카오 장소 검색(중계 서버 /bldg kind=parking, 민영까지 위치·이름) ② parking.json(전국주차장정보표준데이터 + 서울시 공영주차장, 반기 갱신, 요금).
-// 둘을 Rust pair 로 짝지어 요금을 붙인다. 길찾기는 카카오맵 도보 길찾기로 넘긴다.
+// 둘을 Rust pair 로 짝지어 요금을 붙인다. 길찾기는 네이버 지도 도보 길찾기로 넘긴다(2026-12-14 사용자 요청: 직원들이 카카오맵을 잘 안 씀).
 
 // 반경(m): 주차장 300 · 맛집 500 (2026-12-03 사용자 지시)
 const NEAR_RADIUS = { park: 300, food: 500 };
@@ -20,9 +20,11 @@ const PK = { lat: 0, lng: 1, name: 2, se: 3, type: 4, addr: 5, fee: 6, basic: 7,
 const MK = { lat: 0, lng: 1, name: 2, star: 3, food: 4, addr: 5, tel: 6, url: 7, en: 8, green: 9 };
 // mobeom.json(행정안전부 모범음식점, 수도권) 한 줄의 칸 순서(pc-app-rs/src/bin/mobeom_data.rs 와 같아야 한다)
 const MOB = { lat: 0, lng: 1, name: 2, type: 3, menu: 4, addr: 5, tel: 6, since: 7 };
+// matzip.json(맛집여지도 방송·유튜브 맛집, 서울) 한 줄의 칸 순서(C:/Users/Public/matzip_geo 의 to_json 과 같아야 한다)
+const MZ = { lat: 0, lng: 1, name: 2, cat: 3, addr: 4, tel: 5, url: 6, shows: 7, hours: 8, menu: 9, yt: 10 };
 const NEAR_PAIR_M = 30;   // 카카오 주차장과 공공자료 주차장이 이 거리 안이면 같은 곳으로 보고 요금을 붙인다
 
-const near = { map: null, layer: null, center: null, data: null, food: null, mob: null, mobHits: [], reco: null, recoHits: [], mode: 'park', seq: 0, vkey: '' };
+const near = { map: null, layer: null, center: null, data: null, food: null, mob: null, mobHits: [], mz: null, mzHits: [], reco: null, recoHits: [], mode: 'park', seq: 0, vkey: '' };
 const nearOnPc = () => !!window.pywebview?.api;
 const nearSites = () => (typeof state === 'undefined' ? [] : state.sites || state.config?.sites || []);
 const nearEl = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -189,6 +191,17 @@ async function nearMobeom() {
   return near.mob;
 }
 
+// 방송 맛집도 없으면 빈 목록으로 넘어간다
+async function nearMatzip() {
+  if (near.mz) return near.mz;
+  try {
+    const res = await fetch('matzip.json', { cache: 'no-cache' });
+    if (res.ok) near.mz = await res.json();
+  } catch { /* 아래 빈 목록 */ }
+  near.mz = near.mz || { rows: [] };
+  return near.mz;
+}
+
 // 블루리본·레드리본: 블루리본 사이트의 '내 주변' 지도로 넘긴다(목록을 모아 오지 않는다 — 블루리본 약관 제18조)
 function nearBluerUrl(c) {
   const q = new URLSearchParams({ query: '', isAround: 'true', searchMode: 'map', zone2Lat: String(c.lat), zone2Lng: String(c.lng), distance: String(NEAR_RADIUS.food) });
@@ -236,9 +249,32 @@ function nearFee(r) {
   return parts.filter(Boolean).join(' · ');
 }
 
+// 네이버 지도 도보 길찾기. 네이버 주소는 위경도가 아니라 웹 메르카토르(EPSG:3857) 미터 좌표를 쓴다(2026-12-14 브라우저로 열어 확인)
+const nearMerc = (lat, lng) => [lng * 20037508.34 / 180, Math.log(Math.tan((90 + lat) * Math.PI / 360)) * 20037508.34 / Math.PI];
 function nearRouteUrl(c, r) {
   const enc = (s) => encodeURIComponent(String(s).replace(/[,/]/g, ' '));
-  return `https://map.kakao.com/link/by/walk/${enc('현장')},${c.lat},${c.lng}/${enc(r[PK.name])},${r[PK.lat]},${r[PK.lng]}`;
+  const [sx, sy] = nearMerc(c.lat, c.lng), [dx, dy] = nearMerc(r[PK.lat], r[PK.lng]);
+  return `https://map.naver.com/p/directions/${sx},${sy},${enc('현장')},,/${dx},${dy},${enc(r[PK.name])},,/-/walk`;
+}
+
+function nearMzCard(c, r, m) {
+  const route = nearRouteUrl(c, [r[MZ.lat], r[MZ.lng], r[MZ.name]]);
+  const gu = String(r[MZ.addr]).split(' ').slice(1, 2).join(' ');
+  const detail = `https://map.naver.com/p/search/${encodeURIComponent(`${r[MZ.name]} ${gu}`)}`;
+  const yt = String(r[MZ.yt] || '').split(',')[0];
+  return nearEl('div', { className: 'near-card' },
+    nearEl('b', {}, nearEl('span', { className: 'mz-badge', textContent: '📺 방송 맛집' }), ` ${r[MZ.name]}`),
+    nearEl('div', { className: 'muted', textContent: [`${m}m`, r[MZ.cat]].filter(Boolean).join(' · ') }),
+    nearEl('div', { textContent: `📺 ${String(r[MZ.shows]).split(',').join(' · ')}` }),
+    nearEl('div', { textContent: r[MZ.addr] || '' }),
+    r[MZ.hours] ? nearEl('div', { textContent: `🕘 ${r[MZ.hours]}` }) : '',
+    r[MZ.menu] ? nearEl('div', { textContent: `🍲 ${r[MZ.menu]}` }) : '',
+    r[MZ.tel] ? nearEl('div', { textContent: `☎ ${r[MZ.tel]}` }) : '',
+    nearEl('div', { className: 'near-btns' },
+      nearEl('a', { className: 'btn outline small', href: route, target: '_blank', rel: 'noopener', textContent: '🚶 길찾기(네이버)' }),
+      nearEl('a', { className: 'btn outline small', href: detail, target: '_blank', rel: 'noopener', textContent: '상세' }),
+      yt ? nearEl('a', { className: 'btn outline small', href: `https://youtu.be/${encodeURIComponent(yt)}`, target: '_blank', rel: 'noopener', textContent: '▶ 방송 영상' }) : ''),
+  );
 }
 
 const nearStars = (r) => '★'.repeat(Number(r[MK.star]) || 0);
@@ -252,7 +288,7 @@ function nearFoodCard(c, r, m) {
     nearEl('div', { textContent: r[MK.addr] || '' }),
     r[MK.tel] ? nearEl('div', { textContent: `☎ ${r[MK.tel]}` }) : '',
     nearEl('div', { className: 'near-btns' },
-      nearEl('a', { className: 'btn outline small', href: route, target: '_blank', rel: 'noopener', textContent: '🚶 길찾기(카카오맵)' }),
+      nearEl('a', { className: 'btn outline small', href: route, target: '_blank', rel: 'noopener', textContent: '🚶 길찾기(네이버)' }),
       r[MK.url] ? nearEl('a', { className: 'btn outline small', href: r[MK.url], target: '_blank', rel: 'noopener', textContent: '상세' }) : ''),
   );
 }
@@ -266,7 +302,7 @@ function nearMobCard(c, r, m) {
     nearEl('div', { textContent: r[MOB.addr] || '' }),
     r[MOB.tel] ? nearEl('div', { textContent: `☎ ${r[MOB.tel]}` }) : '',
     nearEl('div', { className: 'near-btns' },
-      nearEl('a', { className: 'btn outline small', href: route, target: '_blank', rel: 'noopener', textContent: '🚶 길찾기(카카오맵)' }),
+      nearEl('a', { className: 'btn outline small', href: route, target: '_blank', rel: 'noopener', textContent: '🚶 길찾기(네이버)' }),
       nearEl('a', { className: 'btn outline small', href: kakao, target: '_blank', rel: 'noopener', textContent: '상세' })),
   );
 }
@@ -296,7 +332,7 @@ function nearRecoCard(c, g, m) {
       `${'★'.repeat(x.stars)} ${x.user}${x.note ? `: ${x.note}` : ''} `,
       x.user === me ? Object.assign(nearEl('button', { type: 'button', className: 'linkish', textContent: '지우기' }), { onclick: (e) => { e.stopPropagation(); nearRecoDelete(x.id); } }) : '')),
     nearEl('div', { className: 'near-btns' },
-      nearEl('a', { className: 'btn outline small', href: route, target: '_blank', rel: 'noopener', textContent: '🚶 길찾기(카카오맵)' }),
+      nearEl('a', { className: 'btn outline small', href: route, target: '_blank', rel: 'noopener', textContent: '🚶 길찾기(네이버)' }),
       g.url ? nearEl('a', { className: 'btn outline small', href: g.url, target: '_blank', rel: 'noopener', textContent: '상세' }) : '',
       btn('나도 평가', () => nearRecoOpen(g))),
   );
@@ -409,13 +445,21 @@ function nearShowFood(c, hits) {
     li.addEventListener('click', (e) => { if (!e.target.closest('a')) { near.map.setView([r[MOB.lat], r[MOB.lng]], 18); pin.openPopup(); } });
     list.append(li);
   }
+  for (const { i, m } of near.mzHits) {
+    const r = near.mz.rows[i];
+    const pin = L.marker([r[MZ.lat], r[MZ.lng]], { icon: L.divIcon({ className: 'mz-pin', html: '📺', iconSize: [26, 26], iconAnchor: [13, 13] }) })
+      .bindPopup(() => nearMzCard(c, r, m)).addTo(near.layer);
+    const li = nearEl('li', {}, nearMzCard(c, r, m));
+    li.addEventListener('click', (e) => { if (!e.target.closest('a')) { near.map.setView([r[MZ.lat], r[MZ.lng]], 18); pin.openPopup(); } });
+    list.append(li);
+  }
   list.prepend(nearEl('li', { className: 'near-bluer-li' }, Object.assign(nearEl('button', { type: 'button', id: 'recoOpen', className: 'btn primary wide', textContent: '👍 우리 직원 맛집 추천하기' }), { onclick: () => nearRecoOpen() })));
   const bluer = nearEl('a', { className: 'btn outline wide near-bluer', href: nearBluerUrl(c), target: '_blank', rel: 'noopener' },
     nearEl('span', { className: 'ribbon blue' }), nearEl('span', { className: 'ribbon red' }), ' 블루리본·레드리본 이 근처 보기(블루리본 사이트)');
   list.append(nearEl('li', { className: 'near-bluer-li' }, bluer));
-  const recoN = near.recoHits.length, mobN = near.mobHits.length;
-  nearMsg(`반경 ${NEAR_RADIUS.food}m 안 미쉐린 ${hits.length}곳 · 직원 추천 ${recoN}곳 · 모범음식점 ${mobN}곳` + (hits.length + recoN + mobN ? ' · 가까운 순' : ' · 블루리본·레드리본은 아래 버튼으로 보세요.'));
-  $('nearSrc').textContent = `자료: ${near.food.edition || '미쉐린 가이드'} 스타 40곳 + 빕 구르망 27곳(언론 발표로 이름이 확인된 곳만, 위치는 카카오 장소 검색). 🎀 리본은 직원이 가게에서 직접 본 스티커입니다. 모범음식점: 행정안전부 모범음식점 정보(공공데이터포털${near.mob?.updated ? `, ${near.mob.updated} 받음` : ''}, 수도권·지정 중인 곳만). 블루리본·레드리본은 블루리본 사이트에서 봅니다.`;
+  const recoN = near.recoHits.length, mobN = near.mobHits.length, mzN = near.mzHits.length;
+  nearMsg(`반경 ${NEAR_RADIUS.food}m 안 미쉐린 ${hits.length}곳 · 직원 추천 ${recoN}곳 · 방송 맛집 ${mzN}곳 · 모범음식점 ${mobN}곳` + (hits.length + recoN + mobN + mzN ? ' · 가까운 순' : ' · 블루리본·레드리본은 아래 버튼으로 보세요.'));
+  $('nearSrc').textContent = `자료: ${near.food.edition || '미쉐린 가이드'} 스타 40곳 + 빕 구르망 27곳(언론 발표로 이름이 확인된 곳만, 위치는 카카오 장소 검색). 🎀 리본은 직원이 가게에서 직접 본 스티커입니다. 모범음식점: 행정안전부 모범음식점 정보(공공데이터포털${near.mob?.updated ? `, ${near.mob.updated} 받음` : ''}, 수도권·지정 중인 곳만). 방송 맛집: 맛집여지도(matzipmap.com, 서울${near.mz?.updated ? `, ${near.mz.updated} 받음` : ''}). 블루리본·레드리본은 블루리본 사이트에서 봅니다.`;
 }
 
 const nearSeLabel = (r) => (r[PK.se] === '공영' ? '공영' : r[PK.se] === '민영' ? '민영' : '');
@@ -431,7 +475,7 @@ function nearCard(c, r, m) {
     r[PK.hours] ? nearEl('div', { textContent: `운영: ${r[PK.hours]}` }) : '',
     r[PK.tel] ? nearEl('div', { textContent: `☎ ${r[PK.tel]}` }) : '',
     nearEl('div', { className: 'near-btns' },
-      nearEl('a', { className: 'btn outline small', href: nearRouteUrl(c, r), target: '_blank', rel: 'noopener', textContent: '🚶 길찾기(카카오맵)' }),
+      nearEl('a', { className: 'btn outline small', href: nearRouteUrl(c, r), target: '_blank', rel: 'noopener', textContent: '🚶 길찾기(네이버)' }),
       r[PK.url] ? nearEl('a', { className: 'btn outline small', href: r[PK.url], target: '_blank', rel: 'noopener', textContent: '상세' }) : ''),
   );
 }
@@ -483,9 +527,10 @@ async function nearFind(center) {
     await nearEnsureLeaflet();
     const c = center || await nearPoint($('nearAddr').value.trim());
     if (near.mode === 'food') {
-      const [, reco] = await Promise.all([nearFood(), nearReco(), nearMobeom()]);
+      const [, reco] = await Promise.all([nearFood(), nearReco(), nearMobeom(), nearMatzip()]);
       const hits = await nearFilter(c, near.food.rows.map((r) => [r[MK.lat], r[MK.lng]]));
       near.mobHits = near.mob.rows.length ? await nearFilter(c, near.mob.rows) : [];
+      near.mzHits = near.mz.rows.length ? await nearFilter(c, near.mz.rows.map((r) => [r[MZ.lat], r[MZ.lng]])) : [];
       const groups = nearRecoGroups(reco);
       near.recoHits = (await nearFilter(c, groups.map((g) => [g.lat, g.lng]))).map(({ i, m }) => ({ g: groups[i], m }));
       if (seq !== near.seq) return;
