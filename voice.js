@@ -24,6 +24,55 @@ let voiceRun = null;       // 듣는 중인 한 번: { stream, rec, ctx, timer, 
 let voiceSeq = 0;          // 창을 닫거나 다시 말하면 올린다 → 늦게 온 답은 버린다
 let voicePending = null;   // 확인 카드에 떠 있는 값: { pinId, text }
 
+// 1.39 앱: 폰에 깔린 음성 인식 엔진(삼성·구글, AndroidStt)을 먼저 쓴다 — 무료·빠름·소리가 서버로 안 나감.
+// 못 알아들으면 [다시 말하기]는 서버(/stt)로 듣고, 엔진이 아예 안 되면 곧바로 서버로 넘어간다. 옛 앱·브라우저는 서버만.
+const VOICE_PHONE_READY_MS = 5000;   // 이 안에 폰 엔진이 듣기를 시작하지 않으면 서버로
+const PHONE_STT = { NO_SPEECH: 6, NO_MATCH: 7, NO_PERMISSION: 9 };   // android.speech.SpeechRecognizer.ERROR_*
+let voicePhone = null;       // 폰 엔진으로 듣는 중인 한 번: { seq, hint, readyTimer }
+let voiceUseServer = false;  // 다음 한 번은 서버로 듣는다(폰 엔진이 못 알아들은 뒤)
+
+function phoneStt() {
+  try { return window.AndroidStt?.available?.() ? window.AndroidStt : null; } catch (err) { console.warn('폰 음성 인식 확인 실패', err); return null; }
+}
+
+function stopPhoneRun() {
+  const run = voicePhone;
+  if (!run) return;
+  voicePhone = null;
+  clearTimeout(run.readyTimer);
+  try { window.AndroidStt?.cancel?.(); } catch (err) { console.warn('폰 음성 인식 멈추기 실패', err); }
+}
+
+// 폰 엔진이 안 되면(엔진 없음·네트워크·바쁨 등) 말한 것을 버리고 서버로 다시 듣는다
+function phoneToServer() {
+  stopPhoneRun();
+  voiceUseServer = true;
+  startVoice();
+}
+
+function startPhoneVoice(stt, seq, hint) {
+  const run = { seq, hint };
+  voicePhone = run;
+  run.readyTimer = setTimeout(() => { if (voicePhone === run) phoneToServer(); }, VOICE_PHONE_READY_MS);
+  try { stt.start(); } catch (err) { console.warn('폰 음성 인식 시작 실패', err); phoneToServer(); }
+}
+
+// PhoneStt.java 가 부른다: ready · level(0~1) · busy · result(글) · error(번호)
+window.onPhoneStt = (type, text, code) => {
+  const run = voicePhone;
+  if (!run || run.seq !== voiceSeq) return;
+  if (type === 'ready') { clearTimeout(run.readyTimer); voiceView('listen', { state: '듣는 중… 말이 끝나면 저절로 넘어갑니다', hint: run.hint }); return; }
+  if (type === 'level') { $('voiceMeter').style.setProperty('--lv', (Number(text) || 0).toFixed(2)); return; }
+  if (type === 'busy') { voiceView('busy', { state: '알아듣는 중…' }); return; }
+  clearTimeout(run.readyTimer);
+  voicePhone = null;
+  if (type === 'result') { showVoiceResult(String(text || ''), true); return; }
+  if (code === PHONE_STT.NO_PERMISSION) { voiceMessage(voiceMicError({ name: 'NotAllowedError' }), { retry: false }); return; }
+  if (code === PHONE_STT.NO_SPEECH) { voiceMessage('말소리를 못 들었습니다.'); return; }
+  if (code === PHONE_STT.NO_MATCH) { voiceUseServer = true; voiceMessage('잘 알아듣지 못했습니다.', { hint: '[다시 말하기]는 서버 음성 인식으로 듣습니다.' }); return; }
+  phoneToServer();
+};
+
 // 마이크를 쓸 수 있는 곳에서만 버튼을 보인다. 안드로이드 앱은 마이크 권한이 든 판(1.35, AppBridge.hasMic)부터
 function voiceSupported() {
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') return false;
@@ -65,6 +114,7 @@ function releaseVoiceRun(run) {
 
 // 듣기를 그만둔다(보내지 않는다). 창을 닫거나 다시 말하기 전에 부른다
 function stopVoiceRun() {
+  stopPhoneRun();
   const run = voiceRun;
   if (!run) return;
   run.rec.onstop = null;
@@ -74,6 +124,7 @@ function stopVoiceRun() {
 
 // 듣기를 끝내고 받아쓰기로 넘긴다(rec.onstop 이 이어서 보낸다)
 function endVoiceRun() {
+  if (voicePhone) { try { window.AndroidStt.stop(); } catch (err) { console.warn('폰 음성 인식 끝내기 실패', err); } return; }
   const run = voiceRun;
   if (!run) return;
   clearInterval(run.timer);
@@ -155,6 +206,9 @@ async function startVoice() {
     : isMultiCell(active.type) ? `${pinLabel(active)} 에 넣을 값을 말하세요. 예: “2507, 2502, 2498”`
       : `${pinLabel(active)} 에 넣을 값을 말하세요. 예: “3.38”, “마이너스 12.5”`;
   voiceView('listen', { state: '마이크를 여는 중…', hint });
+  const stt = voiceUseServer ? null : phoneStt();
+  voiceUseServer = false;
+  if (stt) { startPhoneVoice(stt, seq, hint); return; }
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
@@ -216,13 +270,18 @@ function voiceStatusText(r, pagePins) {
 }
 
 // 받아쓴 글을 풀어 확인 카드를 띄운다. 값은 여기서 넣지 않는다([넣기] → applyVoiceResult)
-function showVoiceResult(said) {
+function showVoiceResult(said, fromPhone = false) {
   const active = voiceActivePin();
   const pagePins = currentPagePins().filter((p) => p.type);   // 종류 글자가 있는 동그라미만 번호로 부를 수 있다
   const r = rustCore()?.voiceParse(said, active ? (active.type || '') : drawingState.pinType, !!active, pagePins.map((p) => [p.type, pinLabel(p).slice(p.type.length)]));
   const heard = said ? `들은 말: “${said}”` : '';
   if (!r) { voiceMessage('음성 입력을 준비하지 못했습니다. 앱을 닫았다 다시 열어 주세요.', { retry: false }); return; }
-  if (r.status !== 'ok') { voiceMessage(voiceStatusText(r, pagePins), { heard }); return; }
+  if (r.status !== 'ok') {
+    // 폰 엔진이 잘못 들었을 수 있으니 [다시 말하기]는 서버로 듣는다
+    if (fromPhone) voiceUseServer = true;
+    voiceMessage(voiceStatusText(r, pagePins), { heard, hint: fromPhone ? '[다시 말하기]는 서버 음성 인식으로 듣습니다.' : '' });
+    return;
+  }
   const pin = r.index === null ? active : pagePins[r.index];
   if (!pin) { voiceMessage('동그라미를 찾지 못했습니다. 다시 말해 주세요.', { heard }); return; }
   if (!r.values.length) {   // 번호만 말함 → 그 동그라미를 연다
@@ -275,5 +334,5 @@ function initVoice() {
   $('voiceApply').addEventListener('click', applyVoiceResult);
   $('voiceCancel').addEventListener('click', closeVoice);
   // 바탕을 누르거나 뒤로가기·Esc 로 닫혀도 마이크를 놓는다
-  $('voiceDialog').addEventListener('close', () => { voiceSeq += 1; stopVoiceRun(); voicePending = null; });
+  $('voiceDialog').addEventListener('close', () => { voiceSeq += 1; stopVoiceRun(); voicePending = null; voiceUseServer = false; });
 }

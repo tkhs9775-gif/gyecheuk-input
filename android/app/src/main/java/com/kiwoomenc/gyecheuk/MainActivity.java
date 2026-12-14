@@ -62,6 +62,7 @@ public class MainActivity extends Activity {
     private static final int REQ_CAMERA = 1004;
     private static final int REQ_LOCATION_PERM = 1005;
     private static final int REQ_MEDIA_CAMERA_PERM = 1006;
+    private static final int REQ_STT_MIC_PERM = 1007;
     private static final int MAX_BURST = 50;   // 웹 화면·서버의 사진 한도(MAX_PHOTOS)와 같다
     private static final long DAY_MS = 24L * 60 * 60 * 1000;
     private static final long SHOT_KEEP_MS = DAY_MS;               // 화면에 넘긴 촬영 원본(앱 캐시)을 남겨 두는 시간
@@ -85,6 +86,7 @@ public class MainActivity extends Activity {
     private String pendingGeoOrigin;
     private GeolocationPermissions.Callback pendingGeoCallback;
     private PermissionRequest pendingMediaRequest;
+    private PhoneStt phoneStt;
     private long lastBackAt;
     private boolean clearHistoryOnce;   // 앱 안 사본으로 바꿔 연 뒤 한 번: 실패한 주소가 뒤로가기 기록에 남아 있으면 뒤로가기 때 또 실패→사본을 되풀이한다
 
@@ -141,6 +143,10 @@ public class MainActivity extends Activity {
         view.addJavascriptInterface(new GalleryBridge(), "AndroidGallery");
         view.addJavascriptInterface(new PushBridge(), "AndroidPush");
         view.addJavascriptInterface(new AppBridge(), "AndroidApp");
+        // 1.39: 폰 음성 인식 엔진으로 받아쓰기(voice.js 가 먼저 쓰고, 못 알아들으면 서버 /stt 로 다시)
+        if (phoneStt != null) phoneStt.release();
+        phoneStt = new PhoneStt(this, view);
+        view.addJavascriptInterface(phoneStt.new Bridge(), "AndroidStt");
         // 1.34: 앱을 켤 때 GPS 로 가까운 현장을 묻는 기능은 직원용·Pro 모두 쓴다(도면 위 내 위치는 여전히 Pro 만 — 화면이 AndroidPro 로 가린다)
         s.setGeolocationEnabled(true);
         if (BuildConfig.IS_PRO) {
@@ -494,9 +500,27 @@ public class MainActivity extends Activity {
 
     // ---------- 권한·결과 ----------
 
+    // 폰 음성 인식(PhoneStt) 전에 마이크 권한. 이미 있으면 true, 없으면 묻고 false(답은 onRequestPermissionsResult 가 넘긴다)
+    boolean ensureMicForStt() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) return true;
+        requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_STT_MIC_PERM);
+        return false;
+    }
+
+    // 앱을 내리면 듣던 것을 멈춘다(마이크를 붙잡고 있지 않게)
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (phoneStt != null) phoneStt.release();
+    }
+
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_STT_MIC_PERM && phoneStt != null) {
+            phoneStt.onMicPermission(grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED);
+            return;
+        }
         if (requestCode == REQ_LOCATION_PERM && pendingGeoCallback != null) {
             boolean granted = false;
             for (int r : grantResults) granted |= r == PackageManager.PERMISSION_GRANTED;

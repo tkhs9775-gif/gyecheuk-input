@@ -11,8 +11,8 @@ android {
         applicationId 'com.kiwoomenc.gyecheuk'
         minSdk 26
         targetSdk 34
-        versionCode 38
-        versionName '1.38'
+        versionCode 39
+        versionName '1.39'
         buildConfigField 'boolean', 'IS_PRO', 'false'
     }
 
