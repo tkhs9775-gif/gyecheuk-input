@@ -8,6 +8,7 @@
 const KAKAO_JS_KEY = '6cdb57d79a54c1b93529efbe21fefa2a';
 const ROUTE_OFFICE = { name: '사무실', lat: 37.50814, lng: 127.03085 };   // 서울 강남구 논현로113길 30(카카오 주소 검색 2026-12-14)
 const ROUTE_KINDS = [['RECOMMEND', '추천'], ['TIME', '빠른 길'], ['DISTANCE', '경제(유료도로 피함)']];
+const ROUTE_COLORS = { RECOMMEND: '#2f6cf6', TIME: '#0aa57a', DISTANCE: '#7b5cf0' };   // 길 종류마다 선 색(추천 파랑·빠른 초록·경제 보라)
 const ROUTE_MAX_STOPS = 11;   // 출발 + 11곳(중계 서버 한도 12점)
 const ROUTE_WAIT_MS = 15000;
 const ROUTE_PT_KEY = 'routePt:';
@@ -159,6 +160,7 @@ function routeRender() {
     const b = routeEl('button', { type: 'button', className: `route-kind${k === routeState.kind ? ' on' : ''}`, textContent: label });
     b.setAttribute('role', 'tab');
     b.setAttribute('aria-selected', String(k === routeState.kind));
+    b.style.setProperty('--route-k', ROUTE_COLORS[k]);
     b.onclick = () => { routeState.kind = k; routeRender(); };
     return b;
   }));
@@ -216,18 +218,24 @@ async function routeDraw(r) {
   for (const o of routeState.drawn) o.setMap(null);
   routeState.drawn = [];
   const bounds = new km.LatLngBounds();
-  const pin = (lat, lng, label, cls) => {
-    const at = new km.LatLng(lat, lng);
-    bounds.extend(at);
-    routeState.drawn.push(new km.CustomOverlay({ map: routeState.map, position: at, content: `<div class="route-pin ${cls}">${label}</div>`, yAnchor: 0.5 }));
-  };
-  pin(ROUTE_OFFICE.lat, ROUTE_OFFICE.lng, '출', 'start');
-  r.stops.forEach((s, i) => pin(s.lat, s.lng, String(i + 1), ''));
+  const color = ROUTE_COLORS[routeState.kind] || ROUTE_COLORS.RECOMMEND;
+  // 내비 느낌: 옅은 그림자 → 흰 테두리 → 색 길 → 가운데 밝은 줄(+끝 화살표) 네 겹
   if (k.path?.length) {
     const path = k.path.map(([a, b]) => new km.LatLng(a, b));
     path.forEach((p) => bounds.extend(p));
-    routeState.drawn.push(new km.Polyline({ map: routeState.map, path, strokeWeight: 6, strokeColor: '#1f6feb', strokeOpacity: 0.85 }));
+    const line = (o) => routeState.drawn.push(new km.Polyline({ map: routeState.map, path, strokeStyle: 'solid', ...o }));
+    line({ strokeWeight: 15, strokeColor: '#0b1a33', strokeOpacity: 0.14 });
+    line({ strokeWeight: 11, strokeColor: '#ffffff', strokeOpacity: 1 });
+    line({ strokeWeight: 7, strokeColor: color, strokeOpacity: 1, endArrow: true });
+    line({ strokeWeight: 2, strokeColor: '#ffffff', strokeOpacity: 0.45 });
   }
+  const pin = (lat, lng, label, cls) => {
+    const at = new km.LatLng(lat, lng);
+    bounds.extend(at);
+    routeState.drawn.push(new km.CustomOverlay({ map: routeState.map, position: at, content: `<div class="route-pin ${cls}" style="--route-c:${color}">${label}</div>`, yAnchor: 0.5, zIndex: 3 }));
+  };
+  pin(ROUTE_OFFICE.lat, ROUTE_OFFICE.lng, '출발', 'start');
+  r.stops.forEach((s, i) => pin(s.lat, s.lng, String(i + 1), ''));
   routeState.map.setBounds(bounds);
 }
 
@@ -267,7 +275,8 @@ async function routeOpen(date, items) {
 .route-map{width:100%;height:min(48vh,420px);border-radius:10px;background:#eef1f5}
 .route-legs{margin:10px 0 0;padding-left:0;list-style:none;display:grid;gap:6px}
 .route-legs li{display:grid;gap:2px}
-.route-pin{min-width:26px;height:26px;padding:0 6px;border-radius:13px;background:#1f6feb;color:#fff;font:700 13px/26px sans-serif;text-align:center;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35)}
-.route-pin.start{background:#16233a}`;
+.route-pin{min-width:28px;height:28px;padding:0 7px;border-radius:14px;background:var(--route-c,#2f6cf6);color:#fff;font:700 13px/24px sans-serif;text-align:center;border:2px solid #fff;box-shadow:0 0 0 1px rgba(11,26,51,.18),0 3px 8px rgba(11,26,51,.28);box-sizing:border-box}
+.route-pin.start{background:#fff;color:#0b1a33;border-color:#0b1a33;font-size:12px;letter-spacing:-.02em}
+.route-kind.on{background:var(--route-k,#2f6cf6);border-color:var(--route-k,#2f6cf6)}`;
   document.head.appendChild(Object.assign(document.createElement('style'), { id: 'routeStyle', textContent: css }));
 })();
