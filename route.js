@@ -123,6 +123,7 @@ function routeDialog() {
     <div id="routeKinds" class="route-kinds" role="tablist" aria-label="길 종류"></div>
     <p id="routeMsg" class="route-msg" role="status"></p>
     <div id="routeMap" class="route-map"></div>
+    <p class="route-legend"><span><i style="background:#19b35c"></i>원활</span><span><i style="background:#f5b800"></i>서행</span><span><i style="background:#f2802c"></i>지체</span><span><i style="background:#e5393b"></i>정체</span><span>· 누른 시각 교통 기준</span></p>
     <ol id="routeLegs" class="route-legs"></ol>`;
   document.body.appendChild(d);
   $('routeClose').onclick = () => d.close();
@@ -201,6 +202,43 @@ async function routeShow() {
   }
 }
 
+// 카카오 traffic_state → 선 색(0 정보없음은 길 종류 색)
+const ROUTE_TRAFFIC = { 1: '#e5393b', 2: '#f2802c', 3: '#f5b800', 4: '#19b35c' };
+// roads [[막힘, 점 개수], …] → 같은 색끼리 이은 [막힘, 색, 구간 수] 목록. roads 가 없거나 개수가 안 맞으면 한 색 한 조각
+function routeRuns(roads, total, base) {
+  const sum = (roads || []).reduce((n, r) => n + r[1], 0);
+  if (!roads?.length || sum !== total) return [[0, base, total - 1]];
+  const runs = [];
+  let first = true;
+  for (const [state, n] of roads) {
+    const c = ROUTE_TRAFFIC[state] || base;
+    const segs = first ? n - 1 : n;   // 점 n 개 = 앞 조각과 이어지는 구간 n 개(첫 도로만 n-1)
+    first = false;
+    const last = runs[runs.length - 1];
+    if (last && last[1] === c) last[2] += segs; else runs.push([state, c, segs]);
+  }
+  return runs.filter((r) => r[2] > 0);
+}
+// 진행 방향 화살표: 길 전체를 약 8 등분한 자리마다(첫·끝 제외) 그 자리의 진행 방향(도, 위쪽 0·시계방향)
+function routeArrows(path, meters) {
+  if (!path || path.length < 2) return [];
+  const step = Math.max(300, (meters || 0) / 8);
+  const out = [];
+  let acc = 0, next = step;
+  for (let i = 1; i < path.length; i += 1) {
+    const [a1, b1] = path[i - 1], [a2, b2] = path[i];
+    const dy = (a2 - a1) * 111320, dx = (b2 - b1) * 111320 * Math.cos((a1 * Math.PI) / 180);
+    const d = Math.hypot(dx, dy);
+    while (d > 0 && acc + d >= next && next < (meters || Infinity) - step / 3) {
+      const t = (next - acc) / d;
+      out.push({ lat: a1 + (a2 - a1) * t, lng: b1 + (b2 - b1) * t, deg: Math.round((Math.atan2(dx, dy) * 180) / Math.PI) });
+      next += step;
+    }
+    acc += d;
+  }
+  return out;
+}
+
 async function routeDraw(r) {
   const k = r.kinds[routeState.kind];
   const miss = r.missed.length ? ` · 위치 못 찾음: ${r.missed.join(', ')}` : '';
@@ -223,11 +261,19 @@ async function routeDraw(r) {
   if (k.path?.length) {
     const path = k.path.map(([a, b]) => new km.LatLng(a, b));
     path.forEach((p) => bounds.extend(p));
-    const line = (o) => routeState.drawn.push(new km.Polyline({ map: routeState.map, path, strokeStyle: 'solid', ...o }));
-    line({ strokeWeight: 15, strokeColor: '#0b1a33', strokeOpacity: 0.14 });
-    line({ strokeWeight: 11, strokeColor: '#ffffff', strokeOpacity: 1 });
-    line({ strokeWeight: 7, strokeColor: color, strokeOpacity: 1, endArrow: true });
-    line({ strokeWeight: 2, strokeColor: '#ffffff', strokeOpacity: 0.45 });
+    const line = (p, o) => routeState.drawn.push(new km.Polyline({ map: routeState.map, path: p, strokeStyle: 'solid', ...o }));
+    line(path, { strokeWeight: 14, strokeColor: '#0b1a33', strokeOpacity: 0.16, zIndex: 1 });
+    line(path, { strokeWeight: 11, strokeColor: '#ffffff', strokeOpacity: 1, zIndex: 1 });
+    // 막힘 정도별 색 조각(내비처럼 원활 초록·서행 노랑·지체 주황·정체 빨강, 정보 없으면 길 종류 색). 같은 색은 이어 그린다
+    let at = 0;
+    for (const [state, color2, n] of routeRuns(k.roads, path.length, color)) {
+      line(path.slice(at, at + n + 1), { strokeWeight: 7, strokeColor: color2, strokeOpacity: 1, zIndex: 2 });
+      at += n;
+    }
+    line(path, { strokeWeight: 2, strokeColor: '#ffffff', strokeOpacity: 0.35, zIndex: 2 });
+    for (const a of routeArrows(k.path, k.m)) {
+      routeState.drawn.push(new km.CustomOverlay({ map: routeState.map, position: new km.LatLng(a.lat, a.lng), content: `<div class="route-arrow" style="transform:rotate(${a.deg}deg)"></div>`, xAnchor: 0.5, yAnchor: 0.5, zIndex: 2 }));
+    }
   }
   const pin = (lat, lng, label, cls) => {
     const at = new km.LatLng(lat, lng);
@@ -277,6 +323,9 @@ async function routeOpen(date, items) {
 .route-legs li{display:grid;gap:2px}
 .route-pin{min-width:28px;height:28px;padding:0 7px;border-radius:14px;background:var(--route-c,#2f6cf6);color:#fff;font:700 13px/24px sans-serif;text-align:center;border:2px solid #fff;box-shadow:0 0 0 1px rgba(11,26,51,.18),0 3px 8px rgba(11,26,51,.28);box-sizing:border-box}
 .route-pin.start{background:#fff;color:#0b1a33;border-color:#0b1a33;font-size:12px;letter-spacing:-.02em}
-.route-kind.on{background:var(--route-k,#2f6cf6);border-color:var(--route-k,#2f6cf6)}`;
+.route-kind.on{background:var(--route-k,#2f6cf6);border-color:var(--route-k,#2f6cf6)}
+.route-arrow{width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:8px solid #fff;filter:drop-shadow(0 0 1px rgba(11,26,51,.55))}
+.route-legend{display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 0;font-size:.8rem;color:#5b6472}
+.route-legend i{display:inline-block;width:18px;height:5px;border-radius:3px;margin-right:4px;vertical-align:middle}`;
   document.head.appendChild(Object.assign(document.createElement('style'), { id: 'routeStyle', textContent: css }));
 })();
