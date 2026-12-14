@@ -641,6 +641,16 @@
     const r = textCall(10, [enc(kakaoPts), enc(publicPts), String(maxM)]);
     return r && r.map((s) => (s === '' ? null : Number(s)));
   }
+  // 2026-12-14 일정 [동선](Rust route.rs): 출발 [위도, 경도] 에서 pts 를 도는 가장 짧은 순서(순번 배열). wasm 이 없으면 null
+  function rustRouteOrder(start, pts) {
+    const r = textCall(11, [`${start[0]},${start[1]}`, (pts || []).map((p) => `${p[0]},${p[1]}`).join('\n')]);
+    return r && r.map(Number);
+  }
+  // 그날 일정 [{ title, memo }] → 들를 곳 [{ site, person }](공지 빼고, 같은 현장 한 번, Rust route.rs). wasm 이 없으면 null
+  function rustRouteStops(items) {
+    const r = textCall(12, (items || []).flatMap((it) => [str(it.title), str(it.memo)]));
+    return r && r.map((s) => { const [site, person] = s.split('\t'); return { site, person }; });
+  }
   // 현장 이름 → 주소 짐작(PC 인접 건물과 같은 규칙). wasm 이 없으면 현장 이름 그대로
   function rustSiteAddress(site) {
     return textCall(9, [str(site)])?.[0] ?? str(site);
@@ -729,6 +739,8 @@
     nearFilter: rustNearFilter,
     siteAddress: rustSiteAddress,
     nearPair: rustNearPair,
+    routeOrder: rustRouteOrder,
+    routeStops: rustRouteStops,
     drawingNoticeDue: rustDrawingNoticeDue,
     pinValueCells: rustPinValueCells,
     pinValuesOnDrawing: rustPinValuesOnDrawing,

@@ -347,6 +347,7 @@ function schedRenderDay() {
   if (memos.length) parts.push(`메모 ${memos.length}건`);
   if (people.length) parts.push(`담당 ${people.join('·')}`);
   $('schedDaySub').textContent = parts.join(' · ');
+  $('schedDayRoute').hidden = !people.length;   // 담당 표시가 있는 날만 [동선](route.js)
   schedRenderFilter(all);
   const list = all.filter(schedFilterOf(sched.filter));
   const ul = $('schedList');
@@ -785,6 +786,7 @@ $('schedDayNext').addEventListener('click', () => schedOpenDay(SchedParse.addDay
 $('schedDayClose').addEventListener('click', () => $('schedDayDialog').close());
 $('schedDayAdd').addEventListener('click', () => { $('schedDayDialog').close(); schedOpenAdd(); });
 $('schedDayMemo').addEventListener('click', schedOpenMemo);
+$('schedDayRoute').addEventListener('click', () => routeOpen(sched.selected, sched.byDate.get(sched.selected) || []));
 $('tbMemo').addEventListener('click', () => { sched.selected = todayKst(); schedOpenMemo(todayKst()); });
 $('schedMemoForm').addEventListener('submit', schedSubmitMemo);
 // 기입 창 위 [일정 | 메모] 전환: 적던 날짜·글을 가지고 다른 창으로 넘어간다

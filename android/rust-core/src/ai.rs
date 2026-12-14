@@ -298,6 +298,10 @@ pub fn text_call(op: u32, args: &[String]) -> Option<Vec<String>> {
         (9, [site]) => Some(vec![crate::nearby::address_from_site(site)]),
         // 카카오 주차장 ↔ 공공자료 짝짓기(nearby.rs pair)
         (10, [kakao, public, max_m]) => crate::nearby::pair_text(kakao, public, max_m),
+        // 일정 [동선] 들르는 순서(route.rs): [출발 "위도,경도", 현장 "위도,경도\n…"] → 순번들
+        (11, [start, pts]) => crate::route::order_text(start, pts),
+        // 일정 [동선] 그날 들를 곳(route.rs): [제목, 비고, …] → ["현장\t담당", …]
+        (12, items) => crate::route::stops_text(items),
         _ => None,
     }
 }
