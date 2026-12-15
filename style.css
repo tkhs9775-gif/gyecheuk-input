@@ -925,7 +925,17 @@ body.cad-open { overflow: hidden; }
 .pin-settle-pad .settle-tile .v { display: block; font-size: 18px; font-weight: 800; min-height: 24px; color: #10264F; font-variant-numeric: tabular-nums; }
 .pin-settle-pad .settle-tile .mm { display: block; font-size: 13px; font-weight: 800; min-height: 17px; color: #8A97AB; }
 .pin-settle-pad .settle-tile.bs .mm { font-size: 10px; font-weight: 600; }
-.pin-settle-pad .settle-tile .mm.move { color: #C0392B; }
+.pin-settle-pad .settle-tile .mm.cum { display: inline-block; margin-top: 2px; padding: 1px 7px; border-radius: 6px; font-size: 15px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.pin-settle-pad .settle-tile .mm.cum small { font-size: 10px; font-weight: 700; margin-left: 1px; }
+.pin-settle-pad .settle-tile .mm.cum.down { color: #B71C1C; background: #FDE7E7; }
+.pin-settle-pad .settle-tile .mm.cum.up { color: #0D47A1; background: #E3EDFD; }
+.pin-settle-pad .settle-tile .mm.cum.zero { color: #3D4B63; background: #EEF1F5; }
+.pin-settle-pad .settle-tile .step { display: block; margin-top: 3px; font-size: 12px; font-weight: 800; color: #3D4B63; font-variant-numeric: tabular-nums; }
+.pin-settle-pad .settle-tile .step.down { color: #B71C1C; }
+.pin-settle-pad .settle-tile .step.up { color: #0D47A1; }
+.pin-settle-pad .settle-guide .settle-legend { display: flex; justify-content: center; gap: 14px; }
+.pin-settle-pad .settle-guide .settle-legend .down { color: #B71C1C; }
+.pin-settle-pad .settle-guide .settle-legend .up { color: #0D47A1; }
 .pin-settle-pad .settle-tile.now { border-color: #1F62A8; background: #EEF4FC; box-shadow: 0 0 0 3px rgba(31, 98, 168, .15); }
 .pin-settle-pad .settle-tile.inh { background: #E8EEF5; }
 .pin-settle-pad .settle-tile.inh .v { color: #5A6B85; font-size: 16px; }

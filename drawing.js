@@ -2511,22 +2511,31 @@ function renderSettleCells(pin) {
   const raw = settleToday(pin);
   const inherit = settleInheritMachine(pin);
   const same = settleSameOn(pin);
-  const view = settlePoints({ ...pin, text: same && !raw[0] ? `${inherit}/${raw.slice(1).join('/')}` : raw.join('/'), date: todayKst() });
+  const prev = settlePrevOf(pin, todayKst());   // 앞날 값(어제 저장분이 pin.text 에 있을 때도)
+  const view = settlePoints({ ...pin, text: same && !raw[0] ? `${inherit}/${raw.slice(1).join('/')}` : raw.join('/'), date: todayKst() }, prev);
   const suspect = settleSuspect(pin, raw);
   pad.querySelector('.settle-tiles').innerHTML = SETTLE_NAMES.map((n, i) => {
     const col = SETTLE_COLS[i];
     let v = raw[col] || '';
     let sub = '';
-    let move = false;
+    let step = '';
     if (i === 0) {
       if (same) { v = inherit || raw[0] || ''; sub = '이어씀'; }
       else if (raw[1] && view.machine !== null) sub = `기계고 ${fmt3(view.machine)}`;
+      sub = `<span class="mm">${sub}</span>`;
     } else if (raw[col]) {
+      // 큰 글씨 = 처음 잰 날 대비(색 띠), 작은 글씨 = 앞날 대비. 파랑 ▲ 올라감 · 빨강 ▼ 내려앉음
       const p = view.points[i - 1];
-      if (p && p.ground !== null) { sub = p.disp === '초기치' ? '초기치' : `${settleFmtMm(p.disp)} mm`; move = /^[−+]/.test(sub); }
+      if (p && p.ground !== null) {
+        const dir = settleDir(p.disp);
+        sub = p.disp === '초기치' ? '<span class="mm">초기치</span>'
+          : `<span class="mm cum ${dir}">${dir === 'up' ? '▲' : dir === 'down' ? '▼' : ''}${settleFmtMm(p.disp)}<small>mm</small></span>`;
+        if (p.step !== null) step = `<span class="step ${settleDir(p.step)}">앞날 ${settleFmtMm(p.step)}</span>`;
+      }
     }
+    if (!sub) sub = '<span class="mm"></span>';
     const cls = ['settle-tile', i === 0 ? 'bs' : '', i === settleCur ? 'now' : '', (i === 0 && same) ? 'inh' : '', i === suspect ? 'warn' : ''].filter(Boolean).join(' ');
-    return `<button type="button" class="${cls}" data-i="${i}"><span class="n">${n}</span><span class="v">${v}</span><span class="mm${move ? ' move' : ''}">${sub}</span></button>`;
+    return `<button type="button" class="${cls}" data-i="${i}"><span class="n">${n}</span><span class="v">${v}</span>${sub}${step}</button>`;
   }).join('');
   const g = pad.querySelector('.settle-guide');
   if (suspect > 0 && settleCur === -1) {
@@ -2534,8 +2543,8 @@ function renderSettleCells(pin) {
     g.innerHTML = `${SETTLE_NAMES[suspect]} 값이 지난번과 많이 달라요<small>${SETTLE_NAMES[suspect]} 칸을 눌러 다시 읽은 값을 넣으세요</small>`;
   } else if (settleCur === -1) {
     g.className = 'settle-guide ok';
-    const mm = view.points.map((p, k) => (p.ground === null ? '' : `${SETTLE_NAMES[k + 1]} ${settleFmtMm(p.disp)}`)).filter(Boolean).join(' ');
-    g.innerHTML = `다 넣었어요<small>${mm ? `도면에 ${mm} mm 로 표시됩니다` : '도면에 표시됩니다'}</small>`;
+    const moved = view.points.some((p) => typeof p.disp === 'number');
+    g.innerHTML = `다 넣었어요${moved ? '<small class="settle-legend"><b class="up">▲ 올라감</b><b class="down">▼ 내려앉음</b></small><small>큰 글씨 = 처음 잰 날 대비 · 작은 글씨 = 앞날 대비</small>' : '<small>도면에 표시됩니다</small>'}`;
   } else if (settleCur === 0) {
     g.className = 'settle-guide';
     g.innerHTML = '도근점에 스태프 → <b>후시</b><small>읽은 숫자 4개만 누르세요 (1.567 → 1 5 6 7)</small>';
