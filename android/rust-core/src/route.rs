@@ -1,4 +1,5 @@
-//! 일정 [동선](2026-12-14): 사무실에서 출발해 그날 현장을 어떤 순서로 돌면 가장 짧은지 고른다(돌아오는 길은 안 셈).
+//! 일정 [동선](2026-12-14): 사무실에서 출발해 그날 현장을 돌고 사무실로 돌아올 때 어떤 순서가 가장 짧은지 고른다.
+//! 2026-12-15: 돌아오는 길(마지막 현장 → 사무실)도 거리에 넣는다. 돌아오는 시간은 오후 교통이 달라 여기서 안 내고, 폰 [🏢 사무실로] 버튼이 그때 따로 구한다.
 //! 폰은 wasm text_call op 11 로, PC 도 같은 wasm 을 쓴다. 도로 거리·시간·통행료는 카카오 길찾기(worker /bldg kind=route)가 낸다.
 //! ponytail: 순서는 직선거리로 정한다. 도로 사정(강·고속도로)으로 직선과 순서가 달라질 수 있다 → 필요하면 카카오 다중 목적지로 거리표를 받아 바꾼다.
 
@@ -14,7 +15,12 @@ fn path_len(start: (f64, f64), pts: &[(f64, f64)], order: &[usize]) -> f64 {
         sum += distance_m(at.0, at.1, pts[i].0, pts[i].1);
         at = pts[i];
     }
-    sum
+    sum + distance_m(at.0, at.1, start.0, start.1)
+}
+
+/// 돌아오면 거꾸로 돌아도 거리가 같다 → 같으면 첫 현장이 가까운 쪽(가까운 곳부터)
+fn first_leg(start: (f64, f64), pts: &[(f64, f64)], order: &[usize]) -> f64 {
+    order.first().map_or(0.0, |&i| distance_m(start.0, start.1, pts[i].0, pts[i].1))
 }
 
 fn exact(start: (f64, f64), pts: &[(f64, f64)]) -> Vec<usize> {
@@ -28,8 +34,9 @@ fn exact(start: (f64, f64), pts: &[(f64, f64)]) -> Vec<usize> {
         cur.swap(i - 1, j);
         cur[i..].reverse();
         let len = path_len(start, pts, &cur);
-        if len < best_len - 1e-6 {
-            best_len = len;
+        let tie = (len - best_len).abs() <= 1e-6 && first_leg(start, pts, &cur) < first_leg(start, pts, &best) - 1e-6;
+        if len < best_len - 1e-6 || tie {
+            best_len = len.min(best_len);
             best = cur.clone();
         }
     }
@@ -180,6 +187,14 @@ mod tests {
     }
 
     #[test]
+    fn 돌아오는_길까지_세면_먼_곳을_마지막에_두지_않는다() {
+        // 편도로 가장 짧은 순서는 1→2→0(돌아오면 약 14.6km)이지만
+        // 돌아오는 길까지 세면 1→0→2(12.8km)가 짧다(좌표는 무작위로 찾아 파이썬으로 확인, 2026-12-15)
+        let pts = [(37.521, 127.095), (37.526, 127.046), (37.502, 127.055)];
+        assert_eq!(best_order(OFFICE, &pts).unwrap(), vec![1, 0, 2]);
+    }
+
+    #[test]
     fn 담당_떼기() {
         assert_eq!(split_person("역삼동 667-6 근린생활시설 신축공사(윤)"), ("역삼동 667-6 근린생활시설 신축공사".into(), "윤".into()));
         assert_eq!(split_person("구로동 청년주택 신축공사(성지기초) (홍)"), ("구로동 청년주택 신축공사(성지기초)".into(), "홍".into()));
@@ -206,7 +221,9 @@ mod tests {
 
     #[test]
     fn 글_입구() {
+        // 두 곳은 어느 쪽부터 가도 돌아오면 같은 거리 → 가까운 곳부터
         assert_eq!(order_text("37.5112,127.0325", "37.5112,127.10\n37.5112,127.05").unwrap(), vec!["1", "0"]);
+        assert_eq!(order_text("37.5112,127.0325", "37.5112,127.05\n37.5112,127.10").unwrap(), vec!["0", "1"]);
         assert_eq!(order_text("37.5,127", "").unwrap(), Vec::<String>::new());
         assert!(order_text("x", "37.5,127").is_none());
         assert!(order_text("37.5,127", "37.5,127\n엉터리").is_none());

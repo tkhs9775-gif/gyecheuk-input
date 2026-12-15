@@ -13,8 +13,10 @@ const ROUTE_MAX_STOPS = 11;   // 출발 + 11곳(중계 서버 한도 12점)
 const ROUTE_WAIT_MS = 15000;
 const ROUTE_PT_KEY = 'routePt:';
 
-const routeState = { date: '', stops: [], cars: [], sel: 0, merging: false, extra: new Map(), kind: 'RECOMMEND', res: new Map(), map: null, drawn: [], seq: 0 };
+// back: [🏢 사무실로] 를 누르면 { lat, lng, kinds: { 길 종류: 결과 } } — 차를 고르면 null 로 돌아간다
+const routeState = { date: '', stops: [], cars: [], sel: 0, merging: false, extra: new Map(), kind: 'RECOMMEND', res: new Map(), map: null, drawn: [], seq: 0, back: null };
 const routeOnPc = () => !!window.pywebview?.api;
+const ROUTE_GPS = { enableHighAccuracy: true, timeout: ROUTE_WAIT_MS, maximumAge: 60000 };
 const routeEl = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 
 // ---------- Rust 판단 ----------
@@ -85,6 +87,7 @@ function routeMakeCars() {
 }
 
 function routeTapCar(i) {
+  routeState.back = null;
   if (routeState.merging && i !== routeState.sel) {
     const keep = routeState.cars[routeState.sel];
     keep.push(...routeState.cars[i]);
@@ -100,6 +103,7 @@ function routeTapCar(i) {
 function routeSplit() {
   const car = routeState.cars[routeState.sel];
   if (!car || car.length < 2) return;
+  routeState.back = null;
   routeState.cars.splice(routeState.sel, 1, ...car.map((p) => [p]));
   for (const [site, c] of routeState.extra) if (c > routeState.sel) routeState.extra.set(site, c + car.length - 1);
   routeRender();
@@ -120,6 +124,7 @@ function routeDialog() {
     <div id="routeCars" class="route-cars" role="group" aria-label="차"></div>
     <div class="route-carbtns"><button type="button" id="routeMerge" class="btn tonal">같이 타기</button><button type="button" id="routeSplit" class="btn outline">나눠 타기</button></div>
     <div id="routeExtra" class="route-extra"></div>
+    <button type="button" id="routeBack" class="btn tonal route-back">🏢 지금 위치에서 사무실로</button>
     <div id="routeKinds" class="route-kinds" role="tablist" aria-label="길 종류"></div>
     <p id="routeMsg" class="route-msg" role="status"></p>
     <div id="routeMap" class="route-map"></div>
@@ -127,8 +132,11 @@ function routeDialog() {
     <ol id="routeLegs" class="route-legs"></ol>`;
   document.body.appendChild(d);
   $('routeClose').onclick = () => d.close();
-  $('routeMerge').onclick = () => { routeState.merging = !routeState.merging; routeRender(); };
+  $('routeMerge').onclick = () => { routeState.back = null; routeState.merging = !routeState.merging; routeRender(); };
   $('routeSplit').onclick = routeSplit;
+  // 돌아오는 길은 현장에서 폰으로만 찾는다(PC 는 사무실에 있으니 숨김). 누른 그 시각의 교통으로 한 번만 부른다
+  $('routeBack').hidden = routeOnPc();
+  $('routeBack').onclick = routeBackStart;
   return d;
 }
 
@@ -140,8 +148,9 @@ function routeMsg(text, isErr = false) {
 
 function routeRender() {
   $('routeCars').replaceChildren(...routeState.cars.map((car, i) => {
-    const b = routeEl('button', { type: 'button', className: `route-car${i === routeState.sel ? ' on' : ''}`, textContent: `🚗 ${routeCarName(car)} · ${routeCarStops(i).length}곳` });
-    b.setAttribute('aria-pressed', String(i === routeState.sel));
+    const on = i === routeState.sel && !routeState.back;
+    const b = routeEl('button', { type: 'button', className: `route-car${on ? ' on' : ''}`, textContent: `🚗 ${routeCarName(car)} · ${routeCarStops(i).length}곳` });
+    b.setAttribute('aria-pressed', String(on));
     b.onclick = () => routeTapCar(i);
     return b;
   }));
@@ -154,7 +163,7 @@ function routeRender() {
     const sel = routeEl('select', { className: 'route-pick' }, routeEl('option', { value: '-1', textContent: '빼기' }), ...routeState.cars.map((car, i) => routeEl('option', { value: String(i), textContent: `${routeCarName(car)} 차` })));
     sel.value = String(routeState.extra.get(s.site) ?? -1);
     sel.setAttribute('aria-label', `${s.site} 태울 차`);
-    sel.onchange = () => { const v = Number(sel.value); if (v < 0) routeState.extra.delete(s.site); else routeState.extra.set(s.site, v); routeRender(); };
+    sel.onchange = () => { routeState.back = null; const v = Number(sel.value); if (v < 0) routeState.extra.delete(s.site); else routeState.extra.set(s.site, v); routeRender(); };
     return routeEl('label', { className: 'route-loose' }, routeEl('span', { textContent: s.site }), sel);
   }));
   $('routeKinds').replaceChildren(...ROUTE_KINDS.map(([k, label]) => {
@@ -168,9 +177,38 @@ function routeRender() {
   routeShow();
 }
 
+function routeBackStart() {
+  if (!navigator.geolocation) return routeMsg('이 기기는 위치를 알 수 없습니다.', true);
+  routeMsg('내 위치 찾는 중…');
+  navigator.geolocation.getCurrentPosition(
+    (p) => { routeState.back = { lat: p.coords.latitude, lng: p.coords.longitude, kinds: {} }; routeRender(); },
+    () => routeMsg('위치를 받지 못했습니다. 위치 권한을 켜 주세요.', true),
+    ROUTE_GPS,
+  );
+}
+
+// 지금 위치 → 사무실: 고른 길 종류만 구한다(다른 종류 탭을 누르면 그때 그 종류만 더 구함)
+async function routeShowBack(seq) {
+  const b = routeState.back, k = routeState.kind;
+  try {
+    if (!b.kinds[k]) {
+      routeMsg('사무실 가는 길을 찾는 중…');
+      b.kinds[k] = await routeDrive([[b.lat, b.lng], [ROUTE_OFFICE.lat, ROUTE_OFFICE.lng]], k).catch((e) => ({ err: e.message }));
+    }
+    if (seq !== routeState.seq || b !== routeState.back) return;
+    await routeDraw({ from: { name: '지금 위치', lat: b.lat, lng: b.lng, label: '지금' }, stops: [{ site: ROUTE_OFFICE.name, lat: ROUTE_OFFICE.lat, lng: ROUTE_OFFICE.lng, person: '-', label: '사무실' }], missed: [], kinds: b.kinds });
+  } catch (err) {
+    if (seq === routeState.seq) routeMsg(err.message || '길찾기에 실패했습니다.', true);
+  }
+}
+
 // 고른 차의 길을 구해(이미 구했으면 그대로) 지도·목록에 그린다
 async function routeShow() {
   const seq = ++routeState.seq;
+  $('routeBack').classList.toggle('on', !!routeState.back);
+  const d = routeState.date;
+  $('routeTitle').textContent = `🚗 ${Number(d.slice(5, 7))}월 ${Number(d.slice(8, 10))}일 동선 (${routeState.back ? '지금 위치 → 사무실' : '사무실 출발'})`;
+  if (routeState.back) { $('routeLegs').replaceChildren(); return routeShowBack(seq); }
   const stops = routeCarStops(routeState.sel);
   $('routeLegs').replaceChildren();
   if (!routeState.cars.length) return routeMsg('이 날은 담당 표시(예: 현장 이름 끝 (윤))가 붙은 일정이 없습니다.', true);
@@ -244,7 +282,8 @@ async function routeDraw(r) {
   const miss = r.missed.length ? ` · 위치 못 찾음: ${r.missed.join(', ')}` : '';
   if (k.err) routeMsg(k.err + miss, true);
   else routeMsg(`${routeFmtTime(k.s)} · ${routeFmtKm(k.m)} · ${k.toll ? `통행료 ${k.toll.toLocaleString()}원` : '통행료 없음'}${miss}`, !!miss);
-  const names = [ROUTE_OFFICE.name, ...r.stops.map((s) => s.site)];
+  const from = r.from || { ...ROUTE_OFFICE, label: '출발' };
+  const names = [from.name, ...r.stops.map((s) => s.site)];
   $('routeLegs').replaceChildren(...r.stops.map((s, i) => {
     const leg = k.legs?.[i];
     return routeEl('li', {}, routeEl('b', { textContent: `${i + 1}. ${s.site}` }), routeEl('span', { className: 'route-sub', textContent: `${names[i]}에서${leg ? ` ${routeFmtTime(leg.s)} · ${routeFmtKm(leg.m)}` : ''}${s.person ? '' : ' · 담당 표시 없음'}` }));
@@ -280,8 +319,8 @@ async function routeDraw(r) {
     bounds.extend(at);
     routeState.drawn.push(new km.CustomOverlay({ map: routeState.map, position: at, content: `<div class="route-pin ${cls}" style="--route-c:${color}">${label}</div>`, yAnchor: 0.5, zIndex: 3 }));
   };
-  pin(ROUTE_OFFICE.lat, ROUTE_OFFICE.lng, '출발', 'start');
-  r.stops.forEach((s, i) => pin(s.lat, s.lng, String(i + 1), ''));
+  pin(from.lat, from.lng, from.label, 'start');
+  r.stops.forEach((s, i) => pin(s.lat, s.lng, s.label || String(i + 1), ''));
   routeState.map.setBounds(bounds);
 }
 
@@ -289,9 +328,9 @@ async function routeDraw(r) {
 async function routeOpen(date, items) {
   const d = routeDialog();
   routeState.date = date;
-  $('routeTitle').textContent = `🚗 ${Number(date.slice(5, 7))}월 ${Number(date.slice(8, 10))}일 동선 (사무실 출발)`;
   if (!d.open) d.showModal();
   routeState.merging = false;
+  routeState.back = null;
   try {
     routeState.stops = await routeStops(items || []);
   } catch (err) {
@@ -314,6 +353,8 @@ async function routeOpen(date, items) {
 .route-car.on,.route-kind.on{background:#1f6feb;border-color:#1f6feb;color:#fff}
 #routeMerge.on{outline:2px solid #1f6feb}
 .route-extra{margin-top:8px;display:grid;gap:6px}
+.route-back{width:100%;margin-top:10px}
+.route-back.on{outline:2px solid #1f6feb}
 .route-loose{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:.9rem}
 .route-pick{min-width:96px;padding:6px}
 .route-sub{color:#5b6472;font-size:.85rem;margin:0}
