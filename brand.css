@@ -304,6 +304,10 @@ html[data-theme="dark"] .biz-call { background: var(--accent-fill, #2D68FA); }
 .bv-top { display: flex; align-items: center; gap: 8px; padding: calc(8px + env(safe-area-inset-top)) 10px 8px; }
 .bv-title { flex: 1; min-width: 0; margin: 0; font-size: 16px; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bv-btn { min-width: 44px; height: 44px; padding: 0 12px; border: 0; border-radius: 22px; background: rgba(255, 255, 255, .12); color: #FFF; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; }
+/* 새 명함 스캐너(contacts.js contactScanner): 화면 가득, 닫기 단추는 오른쪽 위(확인 화면 제목이 왼쪽) */
+.card-scanner-wrap { position: fixed; inset: 0; z-index: 60; background: #000; }
+.card-scanner-wrap card-scanner { display: block; height: 100dvh; }
+.card-scanner-close { position: absolute; top: max(10px, env(safe-area-inset-top)); right: 10px; z-index: 1; background: rgba(0, 0, 0, .45); }
 .bv-stage { flex: 1; min-height: 0; display: grid; place-items: center; padding: 8px; overflow: auto; -webkit-overflow-scrolling: touch; }
 .bv-stage img { max-width: 100%; max-height: 100%; border-radius: 6px; background: #FFF; box-shadow: 0 8px 28px rgba(0, 0, 0, .5); }
 .bv-stage.zoomed { display: block; }

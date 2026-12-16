@@ -6,7 +6,7 @@
 
 const CONTACT_FIELDS = { name: 'cfName', title: 'cfTitle', company: 'cfCompany', mobile: 'cfMobile', email: 'cfEmail', memo: 'cfMemo' };
 
-const contactState = { site: '', items: [], seq: 0, editing: null, photo: null, clientId: '' };
+const contactState = { site: '', items: [], seq: 0, editing: null, photo: null, clientId: '', extra: {} };
 const contactCacheKey = (site) => `contacts_${site}`;
 const contactImgs = new Map();   // `${id}:${photoId}` → data URL (한 번 받은 명함 사진)
 const contactImgKey = (c) => `cardimg_${c.id}_${c.photoId}`;
@@ -181,6 +181,7 @@ for (const id of Object.values(CONTACT_FIELDS)) $(id).addEventListener('input', 
 function contactOpen(c) {
   contactState.editing = c || null;
   contactState.photo = null;
+  contactState.extra = {};
   contactState.clientId = c ? '' : crypto.randomUUID();
   $('contactTitle').textContent = c ? '명함 수정' : '명함 등록';
   $('contactSite').textContent = `현장: ${contactState.site}`;
@@ -231,9 +232,98 @@ async function contactAiFill(photo) {
   $('contactNote').textContent = n ? `${note} AI 가 ${n}칸을 채웠습니다. 틀린 글자가 없는지 보고 저장을 누르세요.` : `${note} AI 가 읽을 글자를 찾지 못했습니다.`;
 }
 
+// 새 명함 스캐너(2026-12-16, vendor/card-scanner, 사용자 제작): 폰 안에서 글자를 읽는다(사진·글자를 서버로 안 보냄).
+// 스캐너 화면에서 직원이 읽은 칸을 확인·고치고 [완료]를 누르면 그 값과 사진이 이 창에 들어온다. 못 열면 예전 방식(card-live → AI)
+const SCANNER_TO_CONTACT = { name: 'name', title: 'title', company: 'company', mobile: 'mobile', email: 'email', department: 'dept', phone: 'phone', fax: 'fax', address: 'address' };
+
+async function contactScanner(file) {
+  await import('./vendor/card-scanner/card-scanner.js');   // 못 받으면 예외 → 부른 쪽이 예전 방식으로
+  return new Promise((resolve) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'card-scanner-wrap';
+    wrap.setAttribute('role', 'dialog');
+    wrap.setAttribute('aria-modal', 'true');
+    wrap.setAttribute('aria-label', '명함 촬영');
+    const scanner = document.createElement('card-scanner');
+    const close = document.createElement('button');
+    close.type = 'button'; close.className = 'bv-btn card-scanner-close'; close.textContent = '✕'; close.setAttribute('aria-label', '닫기');
+    wrap.append(scanner, close);
+    document.body.append(wrap);
+    document.body.classList.add('cam-open');
+    let done = false;
+    const onPop = () => shut(null);
+    const shut = (v) => { if (done) return; done = true; wrap.remove(); document.body.classList.remove('cam-open'); window.removeEventListener('popstate', onPop); resolve(v); };
+    history.pushState(history.state, '');   // 안드로이드 뒤로가기로 닫힌다
+    window.addEventListener('popstate', onPop);
+    close.addEventListener('click', () => history.back());
+    scanner.addEventListener('card-scanned', ({ detail }) => { shut(detail); history.back(); });
+    if (file) scanner.recognize(file);
+  });
+}
+
+async function contactApplyScan({ card, images }) {
+  contactState.extra = {};
+  for (const [from, to] of Object.entries(SCANNER_TO_CONTACT)) {
+    const v = String(card[from] || '').trim();
+    if (!v) continue;
+    if (CONTACT_FIELDS[to]) $(CONTACT_FIELDS[to]).value = v;
+    else contactState.extra[to] = v;   // 화면에 칸이 없는 부서·전화·팩스·주소는 저장할 때 같이 보낸다
+  }
+  $('contactMore').open = true;
+  contactRenderRead();
+  $('contactError').textContent = '';
+  if (!images[0]) return;
+  try {
+    const base64 = await readFileAsBase64(await contactShrink(images[0]));
+    contactState.photo = { base64 };
+    contactSetPhoto(`data:image/jpeg;base64,${base64}`);
+    $('contactNote').textContent = '명함을 읽었습니다. 틀린 글자가 없는지 보고 저장을 누르세요.';
+  } catch (err) {
+    $('contactError').textContent = friendlyError(err, '명함 사진을 담지 못했습니다. 다시 찍어 주세요.');
+  }
+}
+
+// 서버 사진 한도(450KB) 안으로: 긴 변 1600 으로 줄이고 화질을 낮춰 가며 맞춘다
+const CONTACT_PHOTO_MAX = 1600;
+const CONTACT_PHOTO_BYTES = 450 * 1024;
+async function contactShrink(blob) {
+  const bmp = await createImageBitmap(blob);
+  const k = Math.min(1, CONTACT_PHOTO_MAX / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close();
+  for (const q of [0.88, 0.78, 0.68, 0.58]) {
+    const out = await new Promise((r) => c.toBlob(r, 'image/jpeg', q));
+    if (out && out.size <= CONTACT_PHOTO_BYTES) return out;
+  }
+  return new Promise((r) => c.toBlob(r, 'image/jpeg', 0.45));
+}
+
+// 스캐너로 찍거나(file 없음) 고른 사진을 읽는다. 스캐너를 못 열면 false
+async function contactTryScanner(file) {
+  if (contactCamOpen) return true;
+  contactCamOpen = true;
+  $('contactDialog').close();   // 모달 창이 스캐너 화면을 가리지 않게(적은 칸은 그대로)
+  let detail = null;
+  try {
+    detail = await contactScanner(file);
+  } catch (err) {
+    console.warn('새 명함 스캐너를 못 열어 예전 방식으로 엽니다', err);
+    return false;
+  } finally {
+    contactCamOpen = false;
+    $('contactDialog').showModal();
+  }
+  if (detail) await contactApplyScan(detail);
+  return true;
+}
+
 async function contactPicked(input) {
   const file = input.files[0];
   input.value = '';
+  if (!file) return;
+  if (await contactTryScanner(file)) return;
   contactScan(file);
 }
 
@@ -241,7 +331,7 @@ async function contactSave(e) {
   e.preventDefault();
   const base = contactState.editing ? { ...contactState.editing } : {};   // 화면에 없는 칸(전화·팩스·주소 등)은 그대로 둔다
   delete base.photoId; delete base.user; delete base.at;
-  const contact = { ...base, site: contactState.site };
+  const contact = { ...base, ...contactState.extra, site: contactState.site };
   for (const [k, id] of Object.entries(CONTACT_FIELDS)) contact[k] = $(id).value.trim();
   const hasPhoto = !!contactState.photo || !!contactState.editing?.photoId;
   if (!hasPhoto && !contact.name) { $('contactError').textContent = '명함을 찍거나, 이름을 적어 주세요.'; return; }
@@ -287,6 +377,8 @@ async function contactRemove() {
 // 📷 명함 촬영: 앱 안 카메라(camera.js)로 한 장 찍으면 바로 닫는다. 못 열면 기본 카메라 — 앱(APK) 기본 카메라는 연속 촬영이라 한 장 찍고 뒤로가기
 let contactCamOpen = false;
 $('contactCamBtn').addEventListener('click', async () => {
+  const canLive = navigator.mediaDevices?.getUserMedia && !(typeof nativeCamOnly !== 'undefined' && nativeCamOnly);
+  if (canLive && await contactTryScanner(null)) return;
   const native = () => {
     if (window.AndroidGallery) $('contactNote').textContent = '명함을 한 장 찍은 뒤 휴대폰 뒤로가기를 누르세요.';
     $('contactCam').click();
