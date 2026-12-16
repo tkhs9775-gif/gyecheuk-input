@@ -9,11 +9,8 @@
 const NEAR_RADIUS = { park: 300, food: 500 };
 const nearR = () => NEAR_RADIUS[near.mode] ?? NEAR_RADIUS.food;
 const NEAR_ADDR_KEY = 'nearAddr:';
-const NEAR_LEAFLET_JS = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
-const NEAR_LEAFLET_JS_SRI = 'sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=';
-const NEAR_LEAFLET_CSS = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
-const NEAR_LEAFLET_CSS_SRI = 'sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=';
 const NEAR_WAIT_MS = 15000;
+const NEAR_POP_LIFT = 110;   // 카드를 열 때 핀을 지도 가운데보다 이만큼(px) 아래에 둬서 위로 뜨는 카드가 잘리지 않게 한다
 // parking.json 한 줄의 칸 순서(만드는 프로그램 pc-app-rs/src/bin/parking_data.rs 와 같아야 한다)
 const PK = { lat: 0, lng: 1, name: 2, se: 3, type: 4, addr: 5, fee: 6, basic: 7, add: 8, day: 9, hours: 10, spaces: 11, tel: 12, url: 13 };   // url 은 카카오 결과에만(화면에서 붙인다)
 // michelin.json 한 줄의 칸 순서(pc-app-rs/src/bin/michelin_data.rs 와 같아야 한다)
@@ -24,7 +21,7 @@ const MOB = { lat: 0, lng: 1, name: 2, type: 3, menu: 4, addr: 5, tel: 6, since:
 const MZ = { lat: 0, lng: 1, name: 2, cat: 3, addr: 4, tel: 5, url: 6, shows: 7, hours: 8, menu: 9, yt: 10 };
 const NEAR_PAIR_M = 30;   // 카카오 주차장과 공공자료 주차장이 이 거리 안이면 같은 곳으로 보고 요금을 붙인다
 
-const near = { map: null, layer: null, center: null, data: null, food: null, mob: null, mobHits: [], mz: null, mzHits: [], reco: null, recoHits: [], mode: 'park', seq: 0, vkey: '' };
+const near = { map: null, drawn: [], pop: null, center: null, data: null, food: null, mob: null, mobHits: [], mz: null, mzHits: [], reco: null, recoHits: [], mode: 'park', seq: 0, vkey: '' };
 const nearOnPc = () => !!window.pywebview?.api;
 const nearSites = () => (typeof state === 'undefined' ? [] : state.sites || state.config?.sites || []);
 const nearEl = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -33,21 +30,6 @@ function nearMsg(text, isErr = false) {
   const p = $('nearMsg');
   p.textContent = text;
   p.classList.toggle('err-text', isErr);
-}
-
-let nearLeafletLoading = null;
-function nearEnsureLeaflet() {
-  if (window.L) return Promise.resolve();
-  if (!document.querySelector(`link[href="${NEAR_LEAFLET_CSS}"]`)) {
-    document.head.appendChild(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: NEAR_LEAFLET_CSS, integrity: NEAR_LEAFLET_CSS_SRI, crossOrigin: 'anonymous' }));
-  }
-  nearLeafletLoading ??= new Promise((ok, fail) => {
-    document.head.appendChild(Object.assign(document.createElement('script'), {
-      src: NEAR_LEAFLET_JS, integrity: NEAR_LEAFLET_JS_SRI, crossOrigin: 'anonymous', onload: ok,
-      onerror: () => { nearLeafletLoading = null; fail(new Error('지도 프로그램을 받지 못했습니다. 인터넷을 확인해 주세요.')); },
-    }));
-  });
-  return nearLeafletLoading;
 }
 
 // ---------- 플랫폼별 입출력 ----------
@@ -217,7 +199,7 @@ async function renderNearTab() {
   sel.replaceChildren(...nearSites().map((s) => new Option(s, s)));
   if (nearSites().includes(prev)) sel.value = prev;
   await nearFillAddress();
-  near.map?.invalidateSize();
+  near.map?.relayout();
 }
 
 async function nearFillAddress() {
@@ -227,19 +209,60 @@ async function nearFillAddress() {
   if ($('nearSite').value === site) $('nearAddr').value = guess;
 }
 
-function nearMap(c) {
+// 지도 = 카카오지도(동선 화면 route.js 의 routeEnsureKakao 로 SDK 를 같이 쓴다. 키 도메인 등록: github.io·tauri.localhost)
+const nearCloseCard = () => { near.pop?.setMap(null); near.pop = null; };
+
+async function nearMap(c) {
+  await routeEnsureKakao();
+  const km = window.kakao.maps;
   if (!near.map) {
-    const base = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' });
-    const sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Esri' });
-    near.map = L.map('nearMap', { layers: [base] });
-    L.control.layers({ '일반 지도': base, '위성': sat }).addTo(near.map);
-    near.layer = L.layerGroup().addTo(near.map);
+    near.map = new km.Map($('nearMap'), { center: new km.LatLng(c.lat, c.lng), level: 4 });
+    near.map.addControl(new km.MapTypeControl(), km.ControlPosition.TOPRIGHT);   // 지도 | 스카이뷰(위성)
+    near.map.addControl(new km.ZoomControl(), km.ControlPosition.RIGHT);
+    km.event.addListener(near.map, 'click', nearCloseCard);
   }
-  near.layer.clearLayers();
-  L.circle([c.lat, c.lng], { radius: nearR(), color: '#1E5AA8', weight: 2, fillOpacity: 0.05 }).addTo(near.layer);
-  L.marker([c.lat, c.lng], { icon: L.divIcon({ className: 'near-site-pin', html: '🏗️', iconSize: [30, 30], iconAnchor: [15, 15] }) })
-    .bindTooltip('현장', { permanent: false }).addTo(near.layer);
-  near.map.setView([c.lat, c.lng], 16);
+  near.map.relayout();
+  nearCloseCard();
+  for (const o of near.drawn) o.setMap(null);
+  near.drawn = [];
+  const r = nearR();
+  near.drawn.push(new km.Circle({ map: near.map, center: new km.LatLng(c.lat, c.lng), radius: r, strokeWeight: 2, strokeColor: '#1E5AA8', strokeOpacity: 0.8, strokeStyle: 'shortdash', fillColor: '#1E5AA8', fillOpacity: 0.07 }));
+  nearPin(c.lat, c.lng, 'np-site', '현장', null);
+  // 반경 원이 꽉 차게(원 둘레 = 위도 r/111320°, 경도는 cos 위도로 나눔)
+  const dLat = r / 111320, dLng = r / (111320 * Math.cos(c.lat * Math.PI / 180));
+  near.map.setBounds(new km.LatLngBounds(new km.LatLng(c.lat - dLat, c.lng - dLng), new km.LatLng(c.lat + dLat, c.lng + dLng)));
+}
+
+// 지도 핀: 글자 상자 + 아래 꼬리(꼬리 끝 = 그 자리). html 에는 정해진 글자·숫자만 넣는다(가게 이름 X). card = 카드 만드는 함수, 없으면 누를 수 없는 핀
+// 돌려주는 값 = 목록에서 눌렀을 때 그 핀으로 가서 카드를 여는 함수
+function nearPin(lat, lng, cls, html, card) {
+  const km = window.kakao.maps;
+  const at = new km.LatLng(lat, lng);
+  const chip = nearEl('div', { className: `np ${cls}` });
+  chip.innerHTML = html;
+  near.drawn.push(new km.CustomOverlay({ map: near.map, position: at, content: nearEl('div', { className: 'np-wrap' }, chip), xAnchor: 0.5, yAnchor: 1, zIndex: card ? 3 : 4, clickable: true }));
+  if (!card) return () => {};
+  const open = () => nearOpenCard(at, card());
+  chip.addEventListener('click', open);
+  return () => { near.map.setLevel(2); open(); };
+}
+
+function nearOpenCard(at, card) {
+  const km = window.kakao.maps;
+  nearCloseCard();
+  const x = nearEl('button', { type: 'button', className: 'near-pop-x', textContent: '✕', onclick: nearCloseCard });
+  x.setAttribute('aria-label', '닫기');
+  near.pop = new km.CustomOverlay({ map: near.map, position: at, content: nearEl('div', { className: 'near-pop-wrap' }, nearEl('div', { className: 'near-pop' }, x, card)), xAnchor: 0.5, yAnchor: 1, zIndex: 10, clickable: true });
+  const proj = near.map.getProjection();
+  const p = proj.containerPointFromCoords(at);
+  near.map.panTo(proj.coordsFromContainerPoint(new km.Point(p.x, p.y - NEAR_POP_LIFT)));
+}
+
+// 목록 한 줄: 링크·버튼 말고 줄을 누르면 지도에서 그 핀 카드를 연다
+function nearLi(card, focus) {
+  const li = nearEl('li', {}, card);
+  li.addEventListener('click', (e) => { if (!e.target.closest('a,button')) { $('nearMap').scrollIntoView({ behavior: 'smooth', block: 'center' }); focus(); } });
+  return li;
 }
 
 function nearFee(r) {
@@ -422,36 +445,26 @@ function nearShowFood(c, hits) {
   const rows = near.food.rows;
   const list = $('nearList');
   list.replaceChildren();
+  // 핀 글자: 정해진 글자·숫자만(이모지는 폰마다 높이가 달라 삐뚤어 보여서 뺐다, 2026-12-16)
   for (const { i, m } of hits) {
     const r = rows[i];
-    const pin = L.marker([r[MK.lat], r[MK.lng]], { icon: L.divIcon({ className: 'mich-pin', html: nearIsBib(r) ? '<b>Bib</b>' : `<b>M</b><i>${nearStars(r)}</i>`, iconSize: [40, 34], iconAnchor: [20, 17] }) })
-      .bindPopup(() => nearFoodCard(c, r, m)).addTo(near.layer);
-    const li = nearEl('li', {}, nearFoodCard(c, r, m));
-    li.addEventListener('click', (e) => { if (!e.target.closest('a')) { near.map.setView([r[MK.lat], r[MK.lng]], 18); pin.openPopup(); } });
-    list.append(li);
+    const focus = nearPin(r[MK.lat], r[MK.lng], 'mich-pin', nearIsBib(r) ? '<b>Bib</b>' : `<b>M</b><small>${nearStars(r)}</small>`, () => nearFoodCard(c, r, m));
+    list.append(nearLi(nearFoodCard(c, r, m), focus));
   }
   for (const { g, m } of near.recoHits) {
-    const pin = L.marker([g.lat, g.lng], { icon: L.divIcon({ className: 'reco-pin', html: `${g.blue ? '<s class="ribbon blue"></s>' : ''}${g.red ? '<s class="ribbon red"></s>' : ''}👍<i>${g.avg.toFixed(1)}</i>`, iconSize: [40, 30], iconAnchor: [20, 15] }) })
-      .bindPopup(() => nearRecoCard(c, g, m)).addTo(near.layer);
-    const li = nearEl('li', {}, nearRecoCard(c, g, m));
-    li.addEventListener('click', (e) => { if (!e.target.closest('a,button')) { near.map.setView([g.lat, g.lng], 18); pin.openPopup(); } });
-    list.append(li);
+    const rb = `${g.blue ? '<s class="ribbon blue"></s>' : ''}${g.red ? '<s class="ribbon red"></s>' : ''}`;
+    const focus = nearPin(g.lat, g.lng, 'reco-pin', `${rb}<b>추천</b><small>★${g.avg.toFixed(1)}</small>`, () => nearRecoCard(c, g, m));
+    list.append(nearLi(nearRecoCard(c, g, m), focus));
   }
   for (const { i, m } of near.mobHits) {
     const r = near.mob.rows[i];
-    const pin = L.marker([r[MOB.lat], r[MOB.lng]], { icon: L.divIcon({ className: 'mob-pin', html: '모', iconSize: [24, 24], iconAnchor: [12, 12] }) })
-      .bindPopup(() => nearMobCard(c, r, m)).addTo(near.layer);
-    const li = nearEl('li', {}, nearMobCard(c, r, m));
-    li.addEventListener('click', (e) => { if (!e.target.closest('a')) { near.map.setView([r[MOB.lat], r[MOB.lng]], 18); pin.openPopup(); } });
-    list.append(li);
+    const focus = nearPin(r[MOB.lat], r[MOB.lng], 'mob-pin', '<b>모범</b>', () => nearMobCard(c, r, m));
+    list.append(nearLi(nearMobCard(c, r, m), focus));
   }
   for (const { i, m } of near.mzHits) {
     const r = near.mz.rows[i];
-    const pin = L.marker([r[MZ.lat], r[MZ.lng]], { icon: L.divIcon({ className: 'mz-pin', html: '📺', iconSize: [26, 26], iconAnchor: [13, 13] }) })
-      .bindPopup(() => nearMzCard(c, r, m)).addTo(near.layer);
-    const li = nearEl('li', {}, nearMzCard(c, r, m));
-    li.addEventListener('click', (e) => { if (!e.target.closest('a')) { near.map.setView([r[MZ.lat], r[MZ.lng]], 18); pin.openPopup(); } });
-    list.append(li);
+    const focus = nearPin(r[MZ.lat], r[MZ.lng], 'mz-pin', '<b>방송</b>', () => nearMzCard(c, r, m));
+    list.append(nearLi(nearMzCard(c, r, m), focus));
   }
   list.prepend(nearEl('li', { className: 'near-bluer-li' }, Object.assign(nearEl('button', { type: 'button', id: 'recoOpen', className: 'btn primary wide', textContent: '👍 우리 직원 맛집 추천하기' }), { onclick: () => nearRecoOpen() })));
   const bluer = nearEl('a', { className: 'btn outline wide near-bluer', href: nearBluerUrl(c), target: '_blank', rel: 'noopener' },
@@ -507,11 +520,8 @@ function nearShow(c, items, kakaoOk) {
   list.replaceChildren();
   for (const { r, m } of items) {
     const se = nearSeLabel(r);
-    const pin = L.marker([r[PK.lat], r[PK.lng]], { icon: L.divIcon({ className: `near-pin ${se === '공영' ? 'pub' : se === '민영' ? 'pri' : 'etc'}`, html: 'P', iconSize: [26, 26], iconAnchor: [13, 13] }) })
-      .bindPopup(() => nearCard(c, r, m)).addTo(near.layer);
-    const li = nearEl('li', {}, nearCard(c, r, m));
-    li.addEventListener('click', (e) => { if (!e.target.closest('a')) { near.map.setView([r[PK.lat], r[PK.lng]], 18); pin.openPopup(); } });
-    list.append(li);
+    const focus = nearPin(r[PK.lat], r[PK.lng], `near-pin ${se === '공영' ? 'pub' : se === '민영' ? 'pri' : 'etc'}`, `<b>P</b>${se ? `<small>${se}</small>` : ''}`, () => nearCard(c, r, m));
+    list.append(nearLi(nearCard(c, r, m), focus));
   }
   const pubN = items.filter(({ r }) => nearSeLabel(r) === '공영').length;
   const feeN = items.filter(({ r }) => nearFee(r)).length;
@@ -524,7 +534,6 @@ async function nearFind(center) {
   nearMsg('찾는 중…');
   $('nearList').replaceChildren();
   try {
-    await nearEnsureLeaflet();
     const c = center || await nearPoint($('nearAddr').value.trim());
     if (near.mode === 'food') {
       const [, reco] = await Promise.all([nearFood(), nearReco(), nearMobeom(), nearMatzip()]);
@@ -535,7 +544,7 @@ async function nearFind(center) {
       near.recoHits = (await nearFilter(c, groups.map((g) => [g.lat, g.lng]))).map(({ i, m }) => ({ g: groups[i], m }));
       if (seq !== near.seq) return;
       near.center = c;
-      nearMap(c);
+      await nearMap(c);
       nearShowFood(c, hits);
       return;
     }
@@ -544,7 +553,7 @@ async function nearFind(center) {
     const items = await nearMerge(c, kakao, pubHits);
     if (seq !== near.seq) return;
     near.center = c;
-    nearMap(c);
+    await nearMap(c);
     nearShow(c, items, !!kakao);
   } catch (err) {
     if (seq === near.seq) nearMsg(err.message || '찾지 못했습니다.', true);

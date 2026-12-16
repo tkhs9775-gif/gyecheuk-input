@@ -1011,24 +1011,15 @@ html.push-jump::view-transition-old(root), html.push-jump::view-transition-new(r
 .near-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
 .near-list li { cursor: pointer; }
 .near-card { display: grid; gap: 4px; padding: 12px 14px; border-radius: 14px; background: var(--card, #fff); border: 1px solid #E3E8F1; font-size: 14px; line-height: 1.45; color: #1F2937; }
-.leaflet-popup-content .near-card { border: 0; padding: 0; min-width: 200px; }
 .near-card b { font-size: 15px; }
 .near-card .btn { justify-self: start; margin-top: 4px; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; height: auto; padding: 0 14px; line-height: 1.2; text-decoration: none; }
 select.near-site { width: 100%; max-width: 100%; }
-.near-pin { display: grid; place-items: center; border-radius: 50%; color: #fff; font: 700 14px/1 system-ui, sans-serif; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
-.near-pin.pub { background: #1E5AA8; }
-.near-pin.pri { background: #6B7280; }
-.near-site-pin { font-size: 24px; line-height: 30px; text-align: center; }
 .near-src { margin-top: 12px; font-size: 12px; }
-.near-pin.etc { background: #0E8A6B; }
 .near-btns { display: flex; gap: 8px; flex-wrap: wrap; }
 .near-btns .btn { flex: 0 0 auto; width: auto; white-space: nowrap; }
 
 /* 주변 탭 맛집(2026-12-03): 미쉐린 핀·뱃지, 블루리본·레드리본 버튼 */
 .near-mode { margin-top: 12px; }
-.mich-pin { display: grid; place-items: center; background: #C4161C; color: #fff; border: 2px solid #fff; border-radius: 10px; box-shadow: 0 1px 4px rgba(0,0,0,.4); line-height: 1; }
-.mich-pin b { font: 800 13px/1 system-ui, sans-serif; }
-.mich-pin i { font: normal 9px/1 system-ui, sans-serif; letter-spacing: -1px; }
 .mich-badge { display: inline-block; padding: 1px 6px; border-radius: 6px; background: #C4161C; color: #fff; font-size: 11px; font-weight: 800; vertical-align: 2px; }
 .near-bluer { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 48px; height: auto; text-decoration: none; }
 .near-bluer-li { cursor: default; }
@@ -1037,12 +1028,8 @@ select.near-site { width: 100%; max-width: 100%; }
 .ribbon.red { background: #D7262C; }
 
 /* 주변 탭 직원 추천 맛집(2026-12-03) */
-.reco-pin { display: grid; place-items: center; background: #F2A900; color: #1F2937; border: 2px solid #fff; border-radius: 10px; box-shadow: 0 1px 4px rgba(0,0,0,.4); font-size: 13px; line-height: 1; }
-.reco-pin i { font: 700 10px/1 system-ui, sans-serif; font-style: normal; }
 /* 모범음식점(행정안전부 지정) 핀·표시 — 2026-12-03 */
-.mob-pin { display: grid; place-items: center; background: #0F7B5F; color: #fff; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 1px 4px rgba(0,0,0,.4); font: 800 12px/1 system-ui, sans-serif; }
 .mob-badge { display: inline-block; padding: 1px 6px; border-radius: 6px; background: #0F7B5F; color: #fff; font-size: 11px; font-weight: 800; vertical-align: 2px; }
-.mz-pin { display: grid; place-items: center; background: #E8590C; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 1px 4px rgba(0,0,0,.4); font: 13px/1 system-ui, sans-serif; }
 .mz-badge { display: inline-block; padding: 1px 6px; border-radius: 6px; background: #E8590C; color: #fff; font-size: 11px; font-weight: 800; vertical-align: 2px; }
 .reco-badge { display: inline-block; padding: 1px 6px; border-radius: 6px; background: #F2A900; color: #1F2937; font-size: 11px; font-weight: 800; vertical-align: 2px; }
 .reco-note { font-size: 13px; color: #374151; }
@@ -1065,7 +1052,26 @@ select.near-site { width: 100%; max-width: 100%; }
 .reco-rb { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; border: 1px solid #E3E8F1; border-radius: 12px; background: #fff; font: inherit; cursor: pointer; }
 .reco-rb[aria-pressed="true"] { border-color: #1E5AA8; background: #EAF1FB; font-weight: 700; }
 .near-card b .ribbon { margin-left: 4px; vertical-align: -3px; }
-.reco-pin s.ribbon { width: 8px; height: 12px; position: absolute; top: -6px; }
-.reco-pin s.ribbon.blue { left: 2px; }
-.reco-pin s.ribbon.red { right: 2px; }
-.reco-pin { position: relative; }
+
+/* 주변 탭 카카오지도 핀·카드(2026-12-16): 글자 상자 + 아래 꼬리, 꼬리 끝이 그 자리. 이모지 없이 글자만(폰마다 높이가 달라 삐뚤어 보였음) */
+.np-wrap { padding-bottom: 8px; pointer-events: none; }
+.np { --c: #1E5AA8; position: relative; pointer-events: auto; display: flex; align-items: center; gap: 4px; box-sizing: border-box; height: 28px; padding: 0 10px; border-radius: 14px; background: var(--c); color: #fff; border: 2px solid #fff; box-shadow: 0 2px 6px rgba(15,23,42,.35); font: 700 13px/1 "Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif; letter-spacing: -.2px; white-space: nowrap; cursor: pointer; }
+.np::after { content: ''; position: absolute; left: 50%; bottom: -7px; box-sizing: border-box; width: 11px; height: 11px; margin-left: -5.5px; background: var(--c); border-right: 2px solid #fff; border-bottom: 2px solid #fff; transform: rotate(45deg); }
+.np b { font-weight: 800; }
+.np small { font-size: 11px; font-weight: 600; }
+.np:active { filter: brightness(.92); }
+.np.near-pin.pub { --c: #1E5AA8; }
+.np.near-pin.pri { --c: #5B6472; }
+.np.near-pin.etc { --c: #0E8A6B; }
+.np.mich-pin { --c: #C4161C; }
+.np.mich-pin small { letter-spacing: -1px; color: #FFE08A; }
+.np.reco-pin { --c: #F2A900; color: #1F2937; }
+.np.mob-pin { --c: #0F7B5F; }
+.np.mz-pin { --c: #E8590C; }
+.np.np-site { --c: #111827; height: 30px; padding: 0 12px; font-size: 14px; cursor: default; }
+.np s.ribbon { width: 8px; height: 12px; }
+.near-pop-wrap { padding-bottom: 44px; pointer-events: none; }
+.near-pop { position: relative; pointer-events: auto; box-sizing: border-box; width: min(300px, 82vw); max-height: 240px; overflow: auto; padding: 14px 40px 14px 16px; border-radius: 16px; background: #fff; box-shadow: 0 10px 28px rgba(15,23,42,.28); }
+.near-pop .near-card { border: 0; padding: 0; background: none; }
+.near-pop-x { position: absolute; top: 6px; right: 6px; width: 34px; height: 34px; border: 0; border-radius: 10px; background: none; color: #6B7280; font-size: 16px; cursor: pointer; }
+.near-pop-x:active { background: #F1F4F9; }
