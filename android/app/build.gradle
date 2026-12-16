@@ -11,8 +11,8 @@ android {
         applicationId 'com.kiwoomenc.gyecheuk'
         minSdk 26
         targetSdk 34
-        versionCode 39
-        versionName '1.39'
+        versionCode 40
+        versionName '1.40'
         buildConfigField 'boolean', 'IS_PRO', 'false'
     }
 
@@ -76,7 +76,6 @@ dependencies {
 tasks.register('syncWebAssets', Copy) {
     from('../../') {
         include '*.html', '*.css', '*.js', '*.png', '*.json', 'vendor/**'
-        exclude 'vendor/card-scanner/**'   // 명함 스캐너 32MB: APK 에 넣지 않고 처음 쓸 때 받아 폰에 저장(sw.js vendor)
     }
     into 'src/main/assets/www'
 }
