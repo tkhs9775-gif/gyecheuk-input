@@ -10,4 +10,4 @@ const LATEST_APK = 40;
 const LATEST_APK_BUILD = 1;
 // 자주 여는 목록(설정·도면 목록·CAD 목록)을 위 중계 서버가 기억했다 바로 주게 한다. 중계 서버에 읽기 캐시를 배포한 뒤 true. false면 예전처럼 구글 서버로만 간다
 const READ_CACHE = true;
-const API_URL ='https://script.google.com/macros/s/AKfycbyBN3orbfqcmmava2HkYEks2c4bm2Xs46a6bJ2hk9jjPtrdiObksxYxLfdywgQCdKr1Bg/exec';
+const API_URL ='https://kieum-nas.synology.me:8443/';
