@@ -3,7 +3,7 @@
 //!
 //! 규칙:
 //! - 내 동그라미는 순서·자리·번호 그대로. 같은 id 가 그쪽에도 있으면 값은 날짜가 늦은 쪽(같은 날이면 내 것 — 기존 규칙),
-//!   진 쪽 값은 날짜가 다르면 history 로 들어간다. history 는 양쪽을 합친다(날짜·값이 같은 것은 하나, 날짜순, 최근 20).
+//!   진 쪽 값은 날짜가 다르면 history 로 들어간다. history 는 양쪽을 합친다(날짜·값이 같은 것은 하나, 날짜순, 최대 50 — 맨 앞 초기치는 늘 남긴다).
 //! - 그쪽에만 있는 동그라미: 내 메모의 마지막 지난 날짜(오늘 제외)보다 늦은 기록이 있거나 오늘 값이 있으면 더한다.
 //!   그보다 늦은 기록이 없으면 내가 받아 본 뒤 지운 것으로 보고 되살리지 않는다(기존 규칙 유지).
 //!
@@ -16,7 +16,7 @@ use crate::lock::{read_units, text, unpack};
 use core::fmt::Write;
 
 /// web/pinhistory.js MAX_PIN_HISTORY 와 같다
-pub const MAX_PIN_HISTORY: usize = 20;
+pub const MAX_PIN_HISTORY: usize = 50;
 
 fn dup(v: &Value) -> Value {
     match v {
@@ -144,7 +144,7 @@ fn entry_of(p: &Value) -> Value {
     Value::Obj(kv)
 }
 
-/// 두 history 를 합친다: 객체만, (날짜|값) 같은 것은 앞의 것 하나, 날짜순(같은 날짜는 들어온 순), 최근 MAX 개
+/// 두 history 를 합친다: 객체만, (날짜|값) 같은 것은 앞의 것 하나, 날짜순(같은 날짜는 들어온 순), 맨 앞(초기치) + 최근 MAX-1 개
 fn union_history(parts: Vec<Value>, drop_date: Option<&str>) -> Vec<Value> {
     let mut seen: Vec<(String, String)> = Vec::new();
     let mut out: Vec<Value> = Vec::new();
@@ -161,7 +161,11 @@ fn union_history(parts: Vec<Value>, drop_date: Option<&str>) -> Vec<Value> {
     }
     out.sort_by_key(date_of); // 안정 정렬
     let skip = out.len().saturating_sub(MAX_PIN_HISTORY);
-    out.split_off(skip)
+    if skip == 0 {
+        return out;
+    }
+    out.drain(1..1 + skip); // 맨 앞 = 초기치
+    out
 }
 
 /// 같은 id 의 내 동그라미(mine)와 그쪽 동그라미(theirs)를 합친다
@@ -349,11 +353,12 @@ mod tests {
         );
         let dates: Vec<String> = hist(pin(&out, "a")).into_iter().map(|h| h.0).collect();
         assert_eq!(dates, ["2026-11-10", "2026-11-12", "2026-11-15"]);
-        let many: Vec<String> = (1..=25).map(|d| format!(r#"{{"date":"2026-10-{:02}","text":"{}"}}"#, d, d)).collect();
+        let many: Vec<String> = (0..60).map(|d| format!(r#"{{"date":"2026-{:02}-{:02}","text":"{}"}}"#, 1 + d / 28, 1 + d % 28, d)).collect();
         let out = run(r#"[{"id":"a","text":"","history":[]}]"#, &format!(r#"[{{"id":"a","text":"","history":[{}]}}]"#, many.join(",")));
         let h = hist(pin(&out, "a"));
         assert_eq!(h.len(), MAX_PIN_HISTORY);
-        assert_eq!(h[0].0, "2026-10-06");
+        // 초기치(0번)는 남고 그다음 10개(1~10번)가 빠진다
+        assert_eq!((h[0].1.as_str(), h[1].1.as_str(), h[49].1.as_str()), ("0", "11", "59"));
     }
 
     #[test]

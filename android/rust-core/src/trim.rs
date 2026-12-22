@@ -1,5 +1,6 @@
 //! 도면 메모(JSON)를 시트 한 칸 글자 수 한도에 맞추려면 어떤 지난 기록(pin.history)을 뺄지 정한다(작업 4, 2026-11-19).
 //! 모든 동그라미의 기록을 날짜 순으로 세워 가장 오래된 것(날짜 모름 '' 먼저, 같은 날이면 앞 기록·앞 동그라미 먼저)부터 뺀다 → 최근 기록이 남는다.
+//! 다만 동그라미마다 맨 앞(초기치)과 맨 뒤(전회)는 중간 기록을 다 뺀 뒤에만 뺀다(초기치 먼저, 전회가 마지막). 2026-12-22
 //! 글자 수는 JS `JSON.stringify(...).length` 와 같은 UTF-16 단위로 센다. 입력 JSON 은 화면이 JSON.stringify 로 만든 글자 그대로 받는다.
 //! 웹 전용(json.rs 가 ai 기능 안에 있어 같이 묶는다. 서버 Code.gs 는 이 함수를 쓰지 않는다).
 #![cfg(feature = "ai")]
@@ -21,16 +22,17 @@ pub fn plan(notes_json: &str, max_len: usize) -> Option<Vec<(u32, u32)>> {
         return Some(Vec::new());
     }
     let hist: Vec<&[Value]> = pins.iter().map(|p| p.get("history").and_then(Value::as_arr).unwrap_or(&[])).collect();
-    let mut order: Vec<(&str, usize, usize)> = Vec::new();
+    let mut order: Vec<(u8, &str, usize, usize)> = Vec::new();
     for (pi, h) in hist.iter().enumerate() {
         for (hi, e) in h.iter().enumerate() {
-            order.push((e.get("date").and_then(Value::as_str).unwrap_or(""), hi, pi));
+            let keep = if hi + 1 == h.len() { 2 } else { u8::from(hi == 0) }; // 0 중간 · 1 초기치 · 2 전회
+            order.push((keep, e.get("date").and_then(Value::as_str).unwrap_or(""), hi, pi));
         }
     }
     order.sort();
     let mut left: Vec<usize> = hist.iter().map(|h| h.len()).collect();
     let mut out = Vec::new();
-    for (_, hi, pi) in order {
+    for (_, _, hi, pi) in order {
         if len <= max_len {
             break;
         }
@@ -128,7 +130,7 @@ mod tests {
         let d = plan(&full, five_len).unwrap();
         assert_eq!(d.len(), 45);
         assert_eq!(apply(&full, &d), five_len);
-        assert!(d.iter().all(|&(_, hi)| hi < 15), "날짜 01-01~01-15 만 뺀다");
+        assert!(d.iter().all(|&(_, hi)| (1..=15).contains(&hi)), "초기치 01-01 은 남기고 01-02~01-16 만 뺀다");
         assert_eq!(plan(&full, 10).unwrap().len(), 60, "다 빼도 넘으면 전부");
     }
 
@@ -140,7 +142,7 @@ mod tests {
             vec![("2026-10-01", big.clone()), ("2026-11-02", big.clone())],
         ]);
         let d = plan(&s, utf16_len(&s) - 700).unwrap();
-        assert_eq!(d, vec![(0, 0), (0, 1), (1, 0)]);
+        assert_eq!(d, vec![(0, 1), (0, 0), (1, 0)]); // 중간 → 초기치 순, 전회(맨 뒤)는 남는다
         assert!(apply(&s, &d) <= utf16_len(&s) - 700);
     }
 

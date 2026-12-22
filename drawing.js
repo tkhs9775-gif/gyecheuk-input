@@ -3688,7 +3688,7 @@ async function doSaveDrawingNotes(showAlert) {
     const trimmed = typeof trimNotesForCellInfo === 'function' ? trimNotesForCellInfo(notesAtBuild) : { notes: notesAtBuild, dropped: 0 };
     // 계산 모듈(wasm) 없음: 자르지 않은 채 보관함에 넣는다 → 보내기 직전(beforeOutboxSend)이 다시 막아 보관함에 남고, 모듈이 뜨면 그때 잘라 보낸다
     const savedNotes = trimmed.unavailable ? notesAtBuild : trimmed.notes;
-    if (trimmed.dropped) alert(`지난 기록 ${trimmed.dropped}개가 칸 크기 때문에 빠졌습니다(가장 오래된 것부터 뺐습니다).`);
+    if (trimmed.dropped) alert(`지난 기록 ${trimmed.dropped}개가 칸 크기 때문에 빠졌습니다(초기치와 최근 기록은 남겼습니다).`);
     const uid = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
       : `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -3929,7 +3929,7 @@ function unionPinHistory(a, b) {
     .filter((h) => h && typeof h === 'object')
     .filter((h) => { const key = `${h.date}|${h.text}`; if (seen.has(key)) return false; seen.add(key); return true; })
     .sort((x, y) => (String(x.date) < String(y.date) ? -1 : String(x.date) > String(y.date) ? 1 : 0));
-  return out.slice(-(typeof MAX_PIN_HISTORY === 'number' ? MAX_PIN_HISTORY : 20));
+  return typeof capPinHistory === 'function' ? capPinHistory(out) : out;   // pinhistory.js: 최대 50개, 초기치는 남김
 }
 
 // 원본 도면 하나에서 계측기(범례 종류)별로 PDF를 따로 만들어 올린다. 메모가 있는 종류만, 종류마다 한 파일

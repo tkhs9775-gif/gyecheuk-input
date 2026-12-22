@@ -1,6 +1,6 @@
 // 동그라미 메모(pin)의 전회값·초기치 비교. 순수 함수만(화면·전역 상태 안 건드림).
 // pin.date: text를 마지막으로 적은 날 'YYYY-MM-DD', pin.history: [{ date, text }] 오래된 것부터.
-const MAX_PIN_HISTORY = 20;
+const MAX_PIN_HISTORY = 50;   // 2026-12-22 사용자 요청 20 → 50. Rust merge.rs 와 같게
 const MAX_PIN_LIST = 60;   // 메모 상자 '지난 기록' 목록에 보이는 최대 줄 수(저장본 여러 개를 합친 것)
 const PIN_READING_RE = /[+-]?\d*\.?\d+/;
 
@@ -16,6 +16,9 @@ function pinReadingDecimals(text) {
   return dot < 0 ? 0 : m[0].length - dot - 1;
 }
 
+// 오래된 것부터 늘어선 기록을 max 개로 줄인다. 맨 앞(초기치)은 늘 남기고 그다음 오래된 것부터 뺀다(빠지면 누적 변화가 틀린다)
+const capPinHistory = (list, max = MAX_PIN_HISTORY) => (list.length <= max ? list : [list[0], ...list.slice(1 - max)]);
+
 const samePinEntry = (a, b) => !!a && !!b && a.date === b.date && a.text === b.text;
 
 function pushPinHistory(pin, newText, today) {
@@ -24,7 +27,7 @@ function pushPinHistory(pin, newText, today) {
     const entry = { date: pin.date || '', text: pin.text, ...(pin.author ? { author: pin.author } : {}) };
     if (!samePinEntry(history[history.length - 1], entry)) history.push(entry);
   }
-  return { ...pin, history: history.slice(-MAX_PIN_HISTORY), text: newText, date: today };
+  return { ...pin, history: capPinHistory(history), text: newText, date: today };
 }
 
 function pinReadings(pin, today) {
@@ -94,10 +97,9 @@ function mergePinPast(list) {
     if (!had || (!had.author && h.author)) byKey.set(k, { date: h.date || '', text: h.text, ...(h.author ? { author: h.author } : {}) });
   }
   const dated = new Set([...byKey.values()].filter((h) => h.date).map((h) => h.text));
-  return [...byKey.values()]
+  return capPinHistory([...byKey.values()]
     .filter((h) => h.date || !dated.has(h.text))   // 날짜 모르는 값이 다른 저장본에 날짜와 함께 있으면 그쪽만
-    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
-    .slice(-MAX_PIN_LIST);
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)), MAX_PIN_LIST);
 }
 
 // 메모 상자 카드용 값: 지난 값 전부(past, 오래된 것부터)와 오늘 값, 전회·초기치 대비 변화.
@@ -132,7 +134,7 @@ function templateNotes(notes, today) {
 }
 
 // 셀 한 칸 글자 수 제한에 맞게 history를 줄인다 → { notes, dropped }(뺀 지난 기록 수). 입력은 안 바꾼다.
-// 어떤 기록을 뺄지는 Rust trim.rs(가장 오래된 것부터)가 정한다. 여기는 그 목록대로 빼기만 한다
+// 어떤 기록을 뺄지는 Rust trim.rs(중간 기록 중 오래된 것부터, 초기치·전회는 마지막까지 남김)가 정한다. 여기는 그 목록대로 빼기만 한다
 function trimNotesForCellInfo(notes, maxLen = 45000) {
   if (!notes || !Array.isArray(notes.pins)) return { notes, dropped: 0 };
   const core = typeof globalThis !== 'undefined' ? globalThis.RustCore : null;
@@ -165,7 +167,7 @@ function trimNotesOrHold(notes, maxLen = 45000) {
 
 if (typeof module !== 'undefined') {
   module.exports = {
-    MAX_PIN_HISTORY, readingNumber, pushPinHistory, pinReadings, readingSummary, trimNotesForCell, trimNotesForCellInfo, trimNotesOrHold, coreUnavailableError,
+    MAX_PIN_HISTORY, capPinHistory, readingNumber, pushPinHistory, pinReadings, readingSummary, trimNotesForCell, trimNotesForCellInfo, trimNotesOrHold, coreUnavailableError,
     pinSignedDiff, readingTiles, templateNotes, familyPinHistory, mergePinPast,
   };
 }
