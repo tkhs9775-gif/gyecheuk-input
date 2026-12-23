@@ -109,9 +109,11 @@ const networkError = (message) => Object.assign(new Error(message), { network: t
 // ---------- 읽기 우회(중계 서버 캐시) ----------
 // 자주 여는 목록은 중계 서버(worker)가 기억했다 바로 준다. 느리거나(WORKER_WAIT_MS) 안 되면 예전처럼 구글 서버에 직접 묻는다. 쓰기는 늘 구글 서버로 직접
 const CACHED_READS = new Set(['config', 'drawing_list', 'cad_list', 'photo_albums', 'photo_page']);   // worker/src/cache.js RULES 와 같다
-const SLOW_CACHED_READS = new Set(['photo_albums', 'photo_page', 'drawing_list', 'cad_list']);   // 냉각 상태 Apps Script 첫 응답이 완료될 때까지 충분히 기다려 중복 직접 호출을 피한다
+const SLOW_CACHED_READS = new Set(['photo_albums', 'photo_page']);   // 냉각 상태 Apps Script 첫 응답이 완료될 때까지 충분히 기다려 중복 직접 호출을 피한다
 const FORGET_ALL = new Set(['add_site', 'remove_site', 'close_site', 'reopen_site', 'add_user', 'remove_user', 'add_instrument']);
 const FORGET_SITE = new Set(['drawing_upload', 'drawing_rename']);
+const NAS_FIRST_READS = new Set(['config', 'drawing_list', 'cad_list']);   // NAS 에 먼저 묻는다(2026-12-23: 중계 서버는 0.16~0.32초, NAS 는 0.01초). 사진 목록은 중계 서버가 미리보기 링크도 기억해서 그대로 둔다
+const NAS_WAIT_MS = 2500;   // NAS 가 이 안에 답하지 않으면 중계 서버에도 묻는다
 const WORKER_WAIT_MS = 2500;
 const WORKER_SLOW_WAIT_MS = 22000;
 const WORKER_SKIP_MS = 5 * 60 * 1000;   // 바꿨다는 알림이 실패하면 이 시간(worker 캐시 최장 보관) 동안 구글 서버로만
@@ -213,6 +215,31 @@ async function workerFirst(body, signal, direct, waitMs = WORKER_WAIT_MS, action
   });
 }
 
+// NAS 에 먼저 묻고, 늦거나 안 되면 중계 서버(기억해 둔 목록)에도 묻는다. 먼저 온 제대로 된 답을 쓰고, 둘 다 안 되면 NAS 쪽 실패를 알린다
+function nasFirst(body, signal, direct, action) {
+  const field = READ_REQUIRED_ARRAY[action];
+  return new Promise((resolve, reject) => {
+    let relay = null;
+    const toRelay = () => {
+      relay ??= pendingForget.then(() => {
+        if (Date.now() < workerSkipUntil) throw new Error('worker skip');
+        return postJson(PUSH_URL + '/read', body, signal);
+      }).then((r) => {
+        if (!r.res.ok || !r.data?.ok || !Array.isArray(r.data[field])) throw new Error(`worker ${r.res.status}`);
+        resolve(r);
+      });
+      return relay;
+    };
+    const timer = setTimeout(() => toRelay().catch(() => {}), NAS_WAIT_MS);   // 중계도 안 되면 NAS 답을 계속 기다린다
+    direct().then((r) => {
+      if (!r.data || typeof r.data !== 'object') throw networkError('서버 응답이 올바르지 않습니다(배포 확인).');
+      clearTimeout(timer);
+      if (r.data.error === 'server') return toRelay().catch(() => resolve(r));   // NAS 가 탈이 났다고 답함: 기억해 둔 목록이라도 보인다
+      resolve(r);
+    }).catch((err) => { clearTimeout(timer); toRelay().catch(() => reject(err)); });
+  });
+}
+
 // 쓰기에 성공하면 worker 에 그 현장(또는 전부) 목록을 버리라고 알린다
 function forgetReads(action, payload, data) {
   if (!readCacheOn()) return;
@@ -244,7 +271,10 @@ async function api(action, payload = {}, opts = {}) {
   try {
     const direct = () => postJson(API_URL, body, ctl.signal);
     const waitMs = SLOW_CACHED_READS.has(action) ? WORKER_SLOW_WAIT_MS : WORKER_WAIT_MS;
-    ({ data, got } = await (readCacheOn() && CACHED_READS.has(action) ? workerFirst(body, ctl.signal, direct, waitMs, action) : direct()));
+    let ask = direct;
+    if (readCacheOn() && NAS_FIRST_READS.has(action)) ask = () => nasFirst(body, ctl.signal, direct, action);
+    else if (readCacheOn() && CACHED_READS.has(action)) ask = () => workerFirst(body, ctl.signal, direct, waitMs, action);
+    ({ data, got } = await ask());
     // Apps Script answers JSON even for its own errors; an HTML page (sign-in, quota, broken deployment) is not a verdict on the input.
     if (!data || typeof data !== 'object') throw networkError('서버 응답이 올바르지 않습니다(배포 확인).');
   } catch (err) {

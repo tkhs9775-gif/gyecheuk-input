@@ -3529,9 +3529,10 @@ function persistNotesNow() {
 // 도면 파일이 아니라 측정자별 실시간 줄(live:<원본ID>:<측정자>)에 쓰므로 다른 사람이 여는 도면 메모는 바뀌지 않는다.
 // 언제 보낼지는 Rust 가 정한다(livepins.rs send_wait_ms, 2026-11-19): 마지막으로 고친 뒤 3초 조용하면, 계속 고쳐도 첫 변경 10초 안에 보낸다.
 // 메모 상자를 닫는 것도 '고침'으로 친다(동그라미마다 바로 보내던 것이 직원 여럿일 때 서버 잠금 줄을 길게 만들었다). 도면을 닫거나 앱이 숨으면 바로 보낸다.
-// 보내지면 홈 최근 입력을 새로 불러 새로고침 없이 보이게 한다. 실패하면(신호 없음 등) 다음에 메모를 고치거나 닫을 때 다시 보낸다
+// 보내지면 홈 최근 입력을 새로 불러 새로고침 없이 보이게 한다. 실패하면(신호 없음 등) 보관함에 두었다가 신호가 잡히면 저절로 보낸다
 // Rust(wasm)를 못 불렀거나 서버가 core_unavailable 로 거절하면 보내지 않고 폰 보관함에 둔다(2026-11-19 사용자 결정 '저장 멈추고 보관', 예전 방식으로 돌지 않음)
 const livePinsSent = {};   // 실시간 줄 키 → 마지막으로 보낸 내용(같으면 다시 안 보냄)
+const livePinsLast = {};   // 실시간 줄 키 → 마지막으로 보내기 시작한 것(늦게 실패한 옛 값이 새 값을 덮지 않게)
 let livePinsTimer = null;
 let livePinsPending = null;   // 아직 안 보낸 내용 { key, body, payload }
 let livePinsFirstAt = 0;      // 아직 안 보낸 첫 변경 시각
@@ -3585,14 +3586,28 @@ function flushLivePins() {
   if (!job) return;
   livePinsPending = null;
   livePinsFirstAt = 0;
+  sendLivePins(job);
+}
+
+function sendLivePins(job) {
+  livePinsLast[job.key] = job;
   api('drawing_notes_save', job.payload)
     .then(() => {
+      const last = livePinsLast[job.key];
+      if (last !== job) {   // 옛 전송이 늦게 끝났다. 새 값이 먼저 가 있었으면 서버에서 옛 값으로 덮였을 수 있어 새 값을 한 번 더 보낸다
+        if (livePinsSent[job.key] === last.body) sendLivePins(last);
+        return;
+      }
       livePinsSent[job.key] = job.body;
       if (typeof outboxDelete === 'function') outboxDelete(liveOutboxId(job.key)).then(() => renderOutbox?.(), () => {});   // 보관해 둔 옛 판이 나중에 새 값을 덮지 않게
       if (typeof loadRecent === 'function') loadRecent().catch(() => {});   // 홈 최근 입력에 바로 반영
     })
     .catch((err) => {
-      if (err.code === 'core_unavailable') { keepLivePins(job); return; }   // 서버가 Rust 를 못 띄움: 지우지 않고 보관
+      // 신호 없음·잠김·서버 바쁨·Rust 없음: 지우지 않고 보관함에 둔다 → 신호가 잡히면 보관함이 보낸다(2026-12-23). 그 사이 더 새 값을 보냈으면 옛 값은 버린다
+      if (err.network || ['core_unavailable', 'locked', 'server'].includes(err.code)) {
+        if (livePinsLast[job.key] === job) keepLivePins(job);
+        return;
+      }
       console.warn('도면 메모 실시간 보내기 실패(다음에 다시)', err);
     });
 }
