@@ -7,7 +7,7 @@ const gallery = { site: '', files: [], total: 0, loading: false, index: -1, seq:
 const G_FULL_CACHE_MAX = 16;   // 크게 본 사진을 몇 장까지 기억할지(메모리)
 const G_THUMB_URL_MAX = 600;   // 타일 Blob URL 캐시 상한(메모리 누수 방지)
 const G_IDB_NAME = 'gyecheuk_gallery';
-const G_IDB_VER = 2;
+const G_IDB_VER = 3;   // 3: 2026-12-30 서버의 사진 32장을 같은 ID 로 바로 세워 덮어씀 → 폰에 남은 옛 그림을 한 번 비운다
 const G_IDB_LISTS = 'lists';
 const G_IDB_PHOTOS = 'photos';
 const G_IDB_THUMBS = 'thumbs';
@@ -64,13 +64,17 @@ function openGalleryDb() {
     gDbPromise = new Promise((resolve) => {
       try {
         const req = indexedDB.open(G_IDB_NAME, G_IDB_VER);
-        req.onupgradeneeded = () => {
+        req.onupgradeneeded = (ev) => {
           const db = req.result;
           if (!db.objectStoreNames.contains(G_IDB_LISTS)) db.createObjectStore(G_IDB_LISTS, { keyPath: 'key' });
           if (!db.objectStoreNames.contains(G_IDB_PHOTOS)) db.createObjectStore(G_IDB_PHOTOS, { keyPath: 'id' });
           if (!db.objectStoreNames.contains(G_IDB_THUMBS)) {
             const st = db.createObjectStore(G_IDB_THUMBS, { keyPath: 'key' });
             st.createIndex('at', 'at');
+          }
+          // 그림은 사진 ID 로만 기억한다. 서버에서 같은 ID 의 사진을 바꿔 넣었으면 판 번호를 올려 옛 그림을 비운다(목록은 그대로)
+          if (ev.oldVersion > 0 && ev.oldVersion < G_IDB_VER) {
+            for (const name of [G_IDB_THUMBS, G_IDB_PHOTOS]) req.transaction.objectStore(name).clear();
           }
         };
         req.onsuccess = () => resolve(req.result);
