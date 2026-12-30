@@ -2366,6 +2366,14 @@ function renderPinGroupUi(pin) {
       add.addEventListener('click', () => addLevel(item));
       levels.appendChild(add);
     }
+    if (item.base && item.rows.length > 1) {   // 마지막 한 단은 [삭제]로 동그라미째 지운다
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'pin-level-btn del';
+      del.textContent = '－ 단 삭제';
+      del.addEventListener('click', () => removeLevel(item, pin));
+      levels.appendChild(del);
+    }
   }
   // 하중계: 키보드 칸 대신 칸 3개. 침하: 후시·①②③ 4칸 + 같은 자리 + 칸 밑 ±mm
   const settle = pin.type === 'G';
@@ -2401,6 +2409,23 @@ function addLevel(item) {
   markDirty();
   updatePageInfo();
   openPinMemoBox(newPin.id);
+  $('pinLevels').scrollLeft = $('pinLevels').scrollWidth;   // 좁은 폰: 새 단과 ＋단 추가·－단 삭제가 바로 보이게 줄 끝으로
+  saveDrawingNotesQuiet();
+}
+
+// 단 삭제: 지금 고른 단만 지운다(실수로 누른 ＋단 되돌리기). 값·지난 기록이 있는 단은 그것도 지워진다고 먼저 알린다.
+// 이미 [저장]한 단은 다음 저장 때 서버 것과 합치며 되살아난다(merge.rs '항상 살림', [삭제]와 같다)
+function removeLevel(item, pin) {
+  const i = item.rows.findIndex((r) => r.pin.id === pin.id);
+  if (i < 0 || item.rows.length < 2) return;
+  const used = String(pin.text || '').trim() || (Array.isArray(pin.history) && pin.history.length);
+  if (!confirm(`${pinLabel(pin)}을 삭제할까요?${used ? '\n이 단에 적은 값과 지난 기록도 함께 지워집니다.' : ''}`)) return;
+  const stay = (item.rows[i - 1] || item.rows[i + 1]).pin;
+  if (i === 0 && pin.note) Object.assign(stay, { note: pin.note, noteDate: pin.noteDate });   // 신규설치 표시는 묶음의 첫 단에 둔다
+  drawingState.notes.pins = drawingState.notes.pins.filter((p) => p.id !== pin.id);
+  markDirty();
+  updatePageInfo();
+  openPinMemoBox(stay.id);
   saveDrawingNotesQuiet();
 }
 
@@ -2846,7 +2871,7 @@ function updateActivePinText(newText, { keepCells = false } = {}) {
 function refreshLevelButtons(pin) {
   const item = GROUP_TYPES.includes(pin.type) ? itemOfPin(pin) : null;
   if (!item) return;
-  const buttons = $('pinLevels').querySelectorAll('.pin-level-btn:not(.add)');
+  const buttons = $('pinLevels').querySelectorAll('.pin-level-btn:not(.add):not(.del)');
   item.rows.forEach((row, i) => { if (buttons[i]) buttons[i].textContent = levelButtonText(row); });
   renderPinGroupView(pin);   // 팝업 안 단별 값도 따라 바꾼다
 }

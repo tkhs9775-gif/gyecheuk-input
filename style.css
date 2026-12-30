@@ -790,6 +790,8 @@ body.cam-open { overflow: hidden; }
 .cam-torch.on { background: #FFD43B; color: #000; }
 .cam-torch[hidden] { display: block; visibility: hidden; }
 .cam-count { font-size: 17px; font-weight: 700; }
+/* 눕혀 들면 글자·버튼·찍은 사진 미리보기도 든 방향으로 돌려 보인다(camera.js --cam-turn) */
+.cam-count, .cam-close, .cam-torch, .cam-done, .cam-last { transform: rotate(var(--cam-turn, 0deg)); }
 .cam-last { width: 56px; height: 56px; border: 2px solid #fff; border-radius: 10px; object-fit: cover; background: #222; }
 .cam-last:not([src]) { visibility: hidden; }
 .cam-shutter { width: 76px; height: 76px; border: 5px solid #fff; border-radius: 50%; background: rgba(255, 255, 255, .85); box-shadow: 0 0 0 3px rgba(0, 0, 0, .3); }
@@ -890,6 +892,7 @@ body.cad-open { overflow: hidden; }
 .pin-level-btn { flex: 0 0 auto; min-height: 38px; padding: 4px 14px; border-radius: 999px; border: 1.5px solid rgba(31, 98, 168, .4); background: rgba(31, 98, 168, .1); color: var(--text); font-weight: 800; font-size: 14px; white-space: nowrap; }
 .pin-level-btn[aria-pressed="true"] { background: linear-gradient(180deg, #2B7BD0, #1F62A8); border-color: #1F62A8; color: #FFF; box-shadow: 0 3px 10px rgba(31, 98, 168, .38); }
 .pin-level-btn.add { border-style: dashed; background: transparent; font-weight: 700; }
+.pin-level-btn.del { border-style: dashed; border-color: var(--err); background: transparent; color: var(--err); font-weight: 700; }
 .pin-cells { display: flex; margin-top: 4px; filter: drop-shadow(0 2px 6px rgba(31, 98, 168, .16)); }
 .pin-cells input { flex: 1 1 0; min-width: 0; min-height: 50px; text-align: center; font-size: 19px; font-weight: 800; border: 2px solid #8FB0DC; border-radius: 0; margin: 0 0 0 -2px; padding: 0 2px; background: #FFFFFF; color: #10264F; }
 .pin-cells input::placeholder { font-size: 12px; font-weight: 600; color: #9DB2D1; }
