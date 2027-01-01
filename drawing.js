@@ -691,7 +691,7 @@ function prefetchPdfToCache(fileId) {
   return prefetchInFlight.get(fileId);
 }
 
-// 오늘 잰 것 가리기(2027-01-02): 종류 있는 동그라미 가운데 오늘 값이 있는 수(done/total)와, 지난 값이 보이는 동그라미(stale).
+// 오늘 잰 것 가리기(2027-01-02): 지난 날짜 값이 보이는 동그라미(stale)를 가린다. 개수('오늘 n/m')는 사용자 지시로 화면에서 뺐다(같은 날).
 // 판단은 Rust(progress.rs). 계산 모듈(wasm)을 못 불렀으면 null → 표시하지 않는다
 let todayCache = { pins: null, ver: -1, day: '', res: null };
 function pinsTodayInfo() {
@@ -706,10 +706,7 @@ function pinsTodayInfo() {
 
 function updatePageInfo() {
   if (drawingState.renderFailed) return;
-  const today = pinsTodayInfo();
-  // 머리줄이 좁아 세 토막이면 한 줄 더 늘어난다: 잴 동그라미가 있으면 마커 수 자리에 '오늘 잰 수/잴 수'를 보인다
-  const tail = today?.total ? `오늘 ${today.done}/${today.total}` : `마커 ${currentPagePins().length}개`;
-  $('pdfPageInfo').textContent = `${drawingState.pageNum} / ${drawingState.pageCount}쪽 · ${tail}`;
+  $('pdfPageInfo').textContent = `${drawingState.pageNum} / ${drawingState.pageCount}쪽 · 마커 ${currentPagePins().length}개`;
 }
 
 // ---------- 1단계: 현장명 목록 화면 ----------
@@ -2359,7 +2356,6 @@ function setPenMode(on) {
 function renderPagePins() {
   const layer = $('pinLayer');
   const today = pinsTodayInfo();
-  if ($('pdfPageInfo').textContent.includes('쪽 ·')) updatePageInfo();   // 값을 적을 때마다 '오늘 n/m' 이 따라 바뀌게. 쪽 정보가 이미 보일 때만(도면을 다 그리기 전에 먼저 띄우지 않는다)
   layer.replaceChildren(...pinItems(visiblePagePins()).map((item) => {
     const pin = item.anchor;
     const label = item.base ? `${pin.type}${item.base}` : pinLabel(pin);
