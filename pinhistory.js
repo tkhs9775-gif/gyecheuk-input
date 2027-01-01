@@ -133,9 +133,14 @@ function templateNotes(notes, today) {
   return out;
 }
 
-// 셀 한 칸 글자 수 제한에 맞게 history를 줄인다 → { notes, dropped }(뺀 지난 기록 수). 입력은 안 바꾼다.
+// 도면 메모 한 장의 글자 수 한도. 서버(apps-script-rs constants.rs MAX_NOTES_JSON = 200,000)보다 작아야 한다.
+// 2027-01-02: 45,000 → 100,000. 예전 값은 Google 시트 한 칸 한도(5만 자)에 맞춘 것이었다. 서버를 먼저 새 판으로 바꾼 뒤에 이 화면을 내보낸다
+// (옛 서버는 5만 자를 넘는 메모를 거절한다). 더 올리려면 폰 보관(localStorage 5MB)에 도면마다 이만큼씩 쌓이는 것부터 본다
+const NOTES_MAX_LEN = 100000;
+
+// 글자 수 한도에 맞게 history를 줄인다 → { notes, dropped }(뺀 지난 기록 수). 입력은 안 바꾼다.
 // 어떤 기록을 뺄지는 Rust trim.rs(중간 기록 중 오래된 것부터, 초기치·전회는 마지막까지 남김)가 정한다. 여기는 그 목록대로 빼기만 한다
-function trimNotesForCellInfo(notes, maxLen = 45000) {
+function trimNotesForCellInfo(notes, maxLen = NOTES_MAX_LEN) {
   if (!notes || !Array.isArray(notes.pins)) return { notes, dropped: 0 };
   const core = typeof globalThis !== 'undefined' ? globalThis.RustCore : null;
   const plan = core && typeof core.trimPlan === 'function' ? core.trimPlan(JSON.stringify(notes), maxLen) : null;
@@ -148,7 +153,7 @@ function trimNotesForCellInfo(notes, maxLen = 45000) {
 }
 
 // 예전 호출처용: 줄인 메모만 돌려준다. wasm 이 없으면 null(부르는 쪽은 보내지 않는다)
-function trimNotesForCell(notes, maxLen = 45000) {
+function trimNotesForCell(notes, maxLen = NOTES_MAX_LEN) {
   return trimNotesForCellInfo(notes, maxLen).notes;
 }
 
@@ -159,7 +164,7 @@ function coreUnavailableError() {
   return e;
 }
 // 보내기 직전용: 줄인 메모를 돌려주거나, wasm 이 없으면 core_unavailable 을 던진다
-function trimNotesOrHold(notes, maxLen = 45000) {
+function trimNotesOrHold(notes, maxLen = NOTES_MAX_LEN) {
   const r = trimNotesForCellInfo(notes, maxLen);
   if (r.unavailable) throw coreUnavailableError();
   return r.notes;
@@ -167,7 +172,7 @@ function trimNotesOrHold(notes, maxLen = 45000) {
 
 if (typeof module !== 'undefined') {
   module.exports = {
-    MAX_PIN_HISTORY, capPinHistory, readingNumber, pushPinHistory, pinReadings, readingSummary, trimNotesForCell, trimNotesForCellInfo, trimNotesOrHold, coreUnavailableError,
+    MAX_PIN_HISTORY, NOTES_MAX_LEN, capPinHistory, readingNumber, pushPinHistory, pinReadings, readingSummary, trimNotesForCell, trimNotesForCellInfo, trimNotesOrHold, coreUnavailableError,
     pinSignedDiff, readingTiles, templateNotes, familyPinHistory, mergePinPast,
   };
 }

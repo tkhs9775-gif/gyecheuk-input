@@ -19,6 +19,8 @@ pub mod route;
 // 화면 전용(음성으로 말한 계측값 풀이) — ai.rs text_call 로 부르므로 같이 묶는다(Code.gs 작은 판에는 안 넣는다)
 #[cfg(feature = "ai")]
 pub mod voice;
+#[cfg(feature = "ai")]
+pub mod progress;
 
 const WIN_RESERVED_NAMES: &[&str] = &[
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",

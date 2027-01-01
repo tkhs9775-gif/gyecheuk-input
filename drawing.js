@@ -283,6 +283,90 @@ function markDirty() {
   notesVersion += 1;
 }
 
+// 저장 안 한 도면 표시(2027-01-02): 고친 메모를 폰에 적을 때 남기고(persistNotesNow), [저장]이 보관함에 넘기면 지운다.
+// 값 = 어디로 보낼지(저장 대상 도면·현장·측정자). 적다가 앱이 꺼졌으면 다음에 켤 때 recoverUnsentDrawings 가 보관함에 넘긴다
+const UNSENT_PREFIX = 'pdf_unsent_';
+const unsentKey = (fileId) => `${UNSENT_PREFIX}${fileId}`;
+
+// 적다가 [저장] 전에 앱이 꺼진 도면: 폰에 남은 메모를 보관함에 넘겨 서버로 보낸다(보낼 때 서버 메모와 합친다, beforeOutboxSend → merge.rs).
+// 고치기 전에는 그 도면을 다시 열면 서버 메모가 폰에 남은 값을 덮었다(applyServerNotes).
+// 켤 때와 도면을 열기 직전에 돈다. 한 번에 하나만 돌고, 도면 열기는 이것이 끝나기를 기다린다(도는 중에 열면 아직 안 넘긴 값을 서버 메모가 덮는다)
+let recovering = null;
+function recoverUnsentDrawings() {
+  recovering ??= doRecoverUnsent()
+    .catch((err) => { console.warn('저장 안 한 도면 메모 보내기 실패', err); return 0; })
+    .finally(() => { recovering = null; });
+  return recovering;
+}
+
+// 서버가 받지 않는다고 답한 것(다시 보내도 같다): 표시를 치운다. 그 밖의 실패(신호 없음·폰에 보관 못 함·서버 바쁨)는 표시를 두고 다음에 다시 한다
+const UNSENT_GIVE_UP = ['invalid', 'site_closed', 'forbidden', 'not_found', 'bad_action'];
+
+async function doRecoverUnsent() {
+  if (typeof submitOrQueue !== 'function' || !store.get('code')) return 0;
+  let keys = [];
+  try { keys = Object.keys(localStorage).filter((k) => k.startsWith(UNSENT_PREFIX)); } catch { return 0; }
+  if (!keys.length) return 0;
+  // 합치기는 계산 모듈(wasm)로만 한다. 못 띄우면 표시를 그대로 두고 다음에 다시 한다
+  if (!rustCore()?.isWasmReady?.()) await Promise.resolve(rustCore()?.ensure?.()).catch(() => null);
+  const mergePins = rustCore()?.mergeNotesPins;
+  if (typeof mergePins !== 'function') return 0;
+  const today = typeof todayKst === 'function' ? todayKst() : '';
+  // 저장 대상(원본)별로 모은다: 계측용·저장본에서 적은 것도 원본 줄에 저장되므로, 원본의 폰 메모에 합쳐 한 번에 보낸다
+  // (따로 보내면 보관함이 같은 도면의 앞 항목을 '옛 판'으로 보고 지운다)
+  const byTarget = new Map();
+  for (const key of keys) {
+    const id = key.slice(UNSENT_PREFIX.length);
+    if (drawingState.dirty && String(drawingState.currentFile?.id) === id) continue;   // 지금 적고 있는 도면은 [저장]·닫기가 보낸다
+    let mark = null;
+    try { mark = JSON.parse(store.get(key)); } catch { /* 깨진 표시는 아래에서 치운다 */ }
+    if (!mark?.target || isClosedSite(mark.site)) { store.remove(key); continue; }   // 종료 현장은 서버가 받지 않는다
+    const target = String(mark.target);
+    if (!byTarget.has(target)) byTarget.set(target, []);
+    byTarget.get(target).push({ key, id, mark });
+  }
+  let sent = 0;
+  for (const [target, list] of byTarget) {
+    let notes = normalizeNotes(readCached(`pdf_notes_${target}`));   // 원본을 직접 고치다 꺼졌으면 그 값은 여기 있다
+    let merged = true;
+    for (const it of list) {
+      if (it.id === target) continue;
+      const pins = mergePins(normalizeNotes(readCached(`pdf_notes_${it.id}`)).pins, notes.pins, today);   // 저장 안 한 쪽이 '내 것'(같은 날이면 이긴다)
+      if (!pins) { merged = false; break; }
+      notes = { ...notes, pins };
+    }
+    if (!merged) continue;   // 계산 모듈이 답하지 않음: 다음에 다시
+    const head = (list.find((it) => it.id === target) || list[0]).mark;
+    const empty = !notes.pins.length && !Object.values(notes.strokes || {}).some((v) => Array.isArray(v) && v.length);
+    if (!empty) {
+      const uid = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      try {
+        await submitOrQueue({
+          id: `drawing_notes:${target}:${uid}`,
+          action: 'drawing_notes_save',
+          kind: 'drawing_notes',
+          label: `도면 메모 ${head.name || ''}`,
+          payload: { fileId: target, site: head.site || '', fileName: head.name || '', user: head.user || '', data: notes },
+        }, true);
+      } catch (err) {
+        if (!err.fields && !UNSENT_GIVE_UP.includes(err.code)) { console.warn('저장 안 한 도면 메모를 보내지 못함(다음에 다시)', target, err); continue; }
+        console.warn('저장 안 한 도면 메모를 서버가 받지 않음', target, err);
+      }
+      // 보관함에 넘긴 것과 원본의 폰 메모를 같게 둔다: 나중 저장이 이 항목을 '옛 판'으로 갈아치워도 값이 그 저장에 들어 있게
+      store.set(`pdf_notes_${target}`, JSON.stringify(notes));
+      sent += 1;
+    }
+    for (const it of list) {
+      store.remove(it.key);
+      if (it.id.startsWith(TEMPLATE_PREFIX)) store.remove(`pdf_notes_${it.id}`);   // 계측용 폰 보관분은 원본에 넘겼으니 치운다(doSaveDrawingNotes 와 같다)
+    }
+  }
+  await syncPendingOutboxDrawings();   // 이어서 여는 도면이 '보관함에 있는 도면'으로 보이게(서버 메모로 덮지 않고 합친다)
+  return sent;
+}
+
 const MIN_ZOOM = 0.75;
 const MAX_ZOOM = 4;
 const ZOOM_STEP = 0.35;            // ＋/－ 한 번에 바뀌는 배율
@@ -607,9 +691,25 @@ function prefetchPdfToCache(fileId) {
   return prefetchInFlight.get(fileId);
 }
 
+// 오늘 잰 것 가리기(2027-01-02): 종류 있는 동그라미 가운데 오늘 값이 있는 수(done/total)와, 지난 값이 보이는 동그라미(stale).
+// 판단은 Rust(progress.rs). 계산 모듈(wasm)을 못 불렀으면 null → 표시하지 않는다
+let todayCache = { pins: null, ver: -1, day: '', res: null };
+function pinsTodayInfo() {
+  const pins = drawingState.notes.pins || [];
+  const day = typeof todayKst === 'function' ? todayKst() : '';
+  if (todayCache.pins === pins && todayCache.ver === notesVersion && todayCache.day === day) return todayCache.res;
+  const res = rustCore()?.pinsToday?.(pins, day) ?? null;
+  if (!res) return null;   // 못 구한 것은 기억하지 않는다(모듈이 늦게 뜨면 그때 보이게)
+  todayCache = { pins, ver: notesVersion, day, res: { total: res.total, done: res.done, stale: new Set(res.stale.map((i) => pins[i])) } };
+  return todayCache.res;
+}
+
 function updatePageInfo() {
   if (drawingState.renderFailed) return;
-  $('pdfPageInfo').textContent = `${drawingState.pageNum} / ${drawingState.pageCount}쪽 · 마커 ${currentPagePins().length}개`;
+  const today = pinsTodayInfo();
+  // 머리줄이 좁아 세 토막이면 한 줄 더 늘어난다: 잴 동그라미가 있으면 마커 수 자리에 '오늘 잰 수/잴 수'를 보인다
+  const tail = today?.total ? `오늘 ${today.done}/${today.total}` : `마커 ${currentPagePins().length}개`;
+  $('pdfPageInfo').textContent = `${drawingState.pageNum} / ${drawingState.pageCount}쪽 · ${tail}`;
 }
 
 // ---------- 1단계: 현장명 목록 화면 ----------
@@ -1146,6 +1246,8 @@ function applyRenamed(renamed, from, to) {
   const keptKey = `pdf_notes_${templateId(drawingState.site, from)}`;
   const kept = store.get(keptKey);
   if (kept) { store.set(`pdf_notes_${templateId(drawingState.site, to)}`, kept); store.remove(keptKey); }
+  const keptMark = store.get(unsentKey(templateId(drawingState.site, from)));
+  if (keptMark) { store.set(unsentKey(templateId(drawingState.site, to)), keptMark); store.remove(unsentKey(templateId(drawingState.site, from))); }
   store.set(`drawings_${drawingState.site}`, JSON.stringify(drawingState.files));
   store.set(`drawing_folders_${drawingState.site}`, JSON.stringify(drawingState.folders));
   renderDrawingFiles();
@@ -1224,6 +1326,25 @@ async function loadPdfBytes(fileId, tr = null) {
 const allDrawingFiles = () => [...drawingState.files, ...(drawingState.folders || []).flatMap((f) => f.files || [])];
 
 let openSeq = 0;              // 도면을 연달아 두 번 누르면 먼저 것은 버린다
+
+// 다른 도면을 보던 채로 넘어올 때(알림·최근 입력): 앞 도면에 고친 것이 있으면 닫을 때처럼 먼저 저장한다.
+// 안 하면 그 값은 서버에 안 간 채 남는다. 새 도면의 메모를 읽기 전에 불러야 한다(같은 묶음이면 방금 고친 값이 빠진 채 열린다)
+async function saveOpenDrawingFirst(next) {
+  const cur = drawingState.currentFile;
+  if (!cur || cur === next || $('pdfViewer').classList.contains('hidden')) return;
+  await flushOpenNotes();
+}
+
+// 열려 있는 도면의 고친 메모를 보관함에 넘긴다(닫을 때·다른 도면으로 넘어갈 때). 저장이 돌고 있으면 기다리고,
+// 그 저장이 시작된 뒤에 또 고친 것이 있으면 다시 저장한다. 같은 내용으로 실패한 저장은 되풀이하지 않는다(알림이 거듭 뜬다)
+async function flushOpenNotes() {
+  for (let i = 0; i < 3; i += 1) {
+    if (savingNotes) { await savingNotes; if (!drawingState.dirty || notesVersion === lastSaveVersion) return; }
+    else if (!drawingState.dirty) return;
+    await saveDrawingNotesToServer(false);
+    if (!drawingState.dirty || notesVersion === lastSaveVersion) return;
+  }
+}
 let viewerReturnFocus = null; // 뷰어를 닫으면 열기 전에 있던 자리(도면 줄)로 포커스를 돌려준다
 let closingViewer = false;
 
@@ -1238,6 +1359,8 @@ async function openTemplateDrawing(group) {
   const original = group.originals[0]?.file;
   if (!latest || !original) return;
   if (typeof templateNotes !== 'function') { alert('도면 기능 파일이 덜 받아졌습니다. 정보 탭에서 새로고침해 주세요.'); return; }
+  await saveOpenDrawingFirst(null);
+  await recoverUnsentDrawings();   // 이 묶음에 저장 안 한 값이 남아 있으면 메모를 읽기 전에 원본으로 넘긴다
   const today = todayKst();
   // 제목 칸이 좁아 앞 글자만 보이므로 '계측용' 을 앞에 둔다
   const file = { id: templateId(drawingState.site, group.name), name: `${group.name}.pdf`, label: `계측용 · ${group.name}`, templateOf: latest.id, mime: 'application/pdf' };
@@ -1276,6 +1399,9 @@ async function openPdfFieldbook(file, preset = null) {
   const tr = window.perfTrace?.('open') || null;
   drawingState.openTrace = tr;
   tr?.step('open:tap');
+  await saveOpenDrawingFirst(file);
+  await recoverUnsentDrawings();
+  if (seq !== openSeq) return;
   persistNotesNow();
   drawingState.pdfDoc?.destroy();   // 이전 도면 메모리 해제
   drawingState.pdfDoc = null;
@@ -1287,6 +1413,8 @@ async function openPdfFieldbook(file, preset = null) {
   drawingState.rotation = 0;
   drawingState.activePinId = null;
   drawingState.dirty = false;
+  drawingState.openedAt = notesVersion;       // 연 뒤로 고쳤는지 가린다(applyServerNotes)
+  drawingState.fileSite = drawingState.site;  // 이 도면의 현장. 다른 현장 도면으로 넘어가며 앞 도면을 저장할 때 drawingState.site 는 이미 새 현장이다
   drawingState.familySources = [];   // 앞 도면의 지난 기록이 보이지 않게(loadFamilySources 가 다시 채운다)
   drawingState.notes = preset ? preset.notes : normalizeNotes(readCached(`pdf_notes_${file.id}`));
   drawingState.sourceFile = preset ? preset.source : sourceFileOf(file, drawingState.notes, allDrawingFiles());
@@ -1303,6 +1431,7 @@ async function openPdfFieldbook(file, preset = null) {
     viewerReturnFocus = document.activeElement;
     // 안드로이드 뒤로가기(history.back)가 화면을 바꾸는 대신 뷰어를 닫게 한 칸 넣어 둔다
     try { history.pushState({ pdfViewer: true }, ''); } catch (err) { console.warn('history 사용 불가', err); }
+    closingViewer = false;   // 닫는 중에 바로 다른 도면을 열었다: 닫기 보조 타이머가 이 도면을 닫지 않게
     show($('pdfViewer'), true);
     $('pdfClose').focus();
   }
@@ -1361,7 +1490,16 @@ async function openPdfFieldbook(file, preset = null) {
 // 뷰어 닫기: 열 때 history에 한 칸 넣었으면 뒤로가기(popstate)로 닫히고, 아니면 바로 닫는다
 function closePdfViewer() {
   if (closingViewer) return;
-  if (history.state?.pdfViewer) { closingViewer = true; history.back(); } else hideViewer();
+  if (history.state?.pdfViewer) {
+    closingViewer = true;
+    history.back();
+    // 뒤로 갈 칸이 없거나 남은 칸이 또 뷰어 칸이면 popstate 가 닫아 주지 않는다: 잠깐 뒤에도 그대로면 직접 닫는다
+    setTimeout(() => {
+      if (!closingViewer) return;
+      try { if (history.state?.pdfViewer) history.replaceState(null, ''); } catch { /* history 를 못 쓰는 환경 */ }   // 남은 뷰어 칸이 다음 뒤로가기를 막지 않게
+      hideViewer();
+    }, 500);
+  } else hideViewer();
 }
 
 // 화면을 실제로 닫는다. 고친 메모가 있으면 먼저 서버에 저장한다(그동안 저장 버튼에 '저장중..'이 보인다)
@@ -1374,8 +1512,7 @@ async function hideViewer() {
   // 열자마자 닫아도 다음에 먼저 보여 줄 그림이 남게: 다 그린 1쪽이 캔버스에 있으면 지금 저장한다(이미 저장했으면 건너뛴다). 거친 그림(저해상)만 있으면 저장하지 않는다
   if (drawingState.pdfDoc && shownSharp && shownKey === `${drawingState.currentFile?.id}|1|${shownRot}`) savePageSnapshot($('pdfCanvas'), shownRot);
   clearPdfTiles();
-  if (savingNotes) await savingNotes;
-  else if (drawingState.dirty) await saveDrawingNotesToServer(false);
+  await flushOpenNotes();
   show($('pdfViewer'), false);
   closePinMemoBox();
   persistNotesNow();
@@ -1421,12 +1558,14 @@ async function loadFamilySources(file, seq) {
 
 // 서버 메모가 늦게 도착해도, 그 사이 다른 도면으로 바뀌었거나 사용자가 이미 고친 게 있으면 덮어쓰지 않는다
 function applyServerNotes(file, noteRes) {
-  if (drawingState.currentFile !== file || drawingState.dirty) return;
+  // 이 답은 도면을 열 때 출발한 것이다. 그 뒤에 고쳤으면 이미 저장했더라도 쓰지 않는다(방금 저장한 값을 옛 값으로 되돌린다)
+  if (drawingState.currentFile !== file || drawingState.dirty || notesVersion !== drawingState.openedAt) return;
   // 서버에 줄이 있을 때만(updated): 줄이 없으면 빈 메모가 오는데, 그것으로 폰에만 있는 동그라미(저장이 거부됐던 원본 등)를 지우지 않게
   if (!noteRes?.updated || !noteRes.data || !Array.isArray(noteRes.data.pins)) return;
   const targetId = String((drawingState.sourceFile || file).id);
   const srv = normalizeNotes(noteRes.data);
-  if (pendingOutboxIds.has(targetId)) {
+  const unsent = !!(store.get(unsentKey(file.id)) || store.get(unsentKey(targetId)));   // 복구가 못 돈 경우(계산 모듈 없음 등)의 안전망
+  if (unsent || pendingOutboxIds.has(targetId)) {
     const today = typeof todayKst === 'function' ? todayKst() : '';
     try {
       drawingState.notes = mergeNotesForSave(drawingState.notes, srv, today);
@@ -2219,6 +2358,8 @@ function setPenMode(on) {
 
 function renderPagePins() {
   const layer = $('pinLayer');
+  const today = pinsTodayInfo();
+  if ($('pdfPageInfo').textContent.includes('쪽 ·')) updatePageInfo();   // 값을 적을 때마다 '오늘 n/m' 이 따라 바뀌게. 쪽 정보가 이미 보일 때만(도면을 다 그리기 전에 먼저 띄우지 않는다)
   layer.replaceChildren(...pinItems(visiblePagePins()).map((item) => {
     const pin = item.anchor;
     const label = item.base ? `${pin.type}${item.base}` : pinLabel(pin);
@@ -2235,6 +2376,7 @@ function renderPagePins() {
       if (!valuesOnDrawing(pin.type)) el.classList.toggle('has-values', itemHasTag(item));
       else if (itemHasTag(item)) el.appendChild(buildGroupTag(item));
     } else if (pinTagText(pin)) {
+      if (today?.stale.has(pin)) el.classList.add('stale');   // 지난 날짜 값: 꼬리표를 흰 바탕·점선으로(오늘 값과 가려 보이게)
       const tag = document.createElement('span');
       tag.className = `pdf-pin-tag${pin.type === 'G' ? ' settle' : ''}`;
       tag.textContent = pinTagText(pin);
@@ -3547,6 +3689,11 @@ function persistNotesNow() {
   // 계측용(가상) 도면은 고친 게 있을 때만 폰에 둔다: 열어 보기만 한 것까지 적으면 저장본마다 'pdf_notes_tpl:…' 키가 쌓인다(열 때마다 최근 저장본으로 다시 만들므로 필요 없다)
   if (file.templateOf && !drawingState.dirty) return;
   store.set(`pdf_notes_${file.id}`, JSON.stringify(drawingState.notes));
+  const site = drawingState.fileSite || drawingState.site;
+  if (drawingState.dirty && !isClosedSite(site)) {   // 종료 현장은 서버가 받지 않는다: 남기면 켤 때마다 '보내지 못함'이 된다
+    const target = drawingState.sourceFile || file;
+    store.set(unsentKey(file.id), JSON.stringify({ target: target.id, name: target.name, site, user: $('user')?.value || '' }));
+  }
   scheduleLivePins();
 }
 
@@ -3564,7 +3711,8 @@ let livePinsFirstAt = 0;      // 아직 안 보낸 첫 변경 시각
 // Rust 가 정한 대기 ms. wasm 이 없으면 null
 const livePinsWait = (leaving) => rustCore()?.liveSendWaitMs?.(Date.now(), Date.now(), livePinsFirstAt || Date.now(), leaving) ?? null;
 function scheduleLivePins() {
-  if (isClosedSite(drawingState.site)) return;   // 종료 현장: 실시간 줄을 보내지 않는다
+  const site = drawingState.fileSite || drawingState.site;
+  if (isClosedSite(site)) return;   // 종료 현장: 실시간 줄을 보내지 않는다
   const file = drawingState.currentFile;
   const user = $('user')?.value || '';
   if (!file || !user) return;
@@ -3578,7 +3726,7 @@ function scheduleLivePins() {
   // 지금 상태를 붙잡아 둔다: 도면을 닫거나 바꿔도 이 내용 그대로 보낸다
   // 계측용(가상) 도면이면 fileId 가 'tpl:…' 로 간다 → 홈 최근 입력을 누르면 openRecentDrawing 이 계측용 도면을 다시 연다
   if (livePinsPending && livePinsPending.key !== key) flushLivePins();   // 다른 도면 것이 남아 있으면 먼저 보낸다(덮어쓰지 않게)
-  livePinsPending = { key, body, payload: { fileId: key, site: drawingState.site, fileName: file.name, user, data: { live: true, sourceId, fileId: file.id, pins } } };
+  livePinsPending = { key, body, payload: { fileId: key, site, fileName: file.name, user, data: { live: true, sourceId, fileId: file.id, pins } } };
   livePinsFirstAt ||= Date.now();
   clearTimeout(livePinsTimer);
   const wait = livePinsWait(false);
@@ -3603,7 +3751,15 @@ function keepLivePins(job) {
 }
 
 // 앱이 숨으면(홈 버튼·화면 끔·다른 앱) 기다리던 것을 바로 보낸다
-globalThis.document?.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && livePinsWait(true) === 0) flushLivePins(); });   // node 시험에는 document 가 없다
+let hiddenAt = 0;
+function onAppHidden() {
+  if (Date.now() - hiddenAt < 1000) return;   // visibilitychange 와 pagehide 가 잇달아 온다: 실시간 줄을 두 번 보내지 않게
+  hiddenAt = Date.now();
+  if (drawingState.currentFile) persistNotesNow();   // 0.3초 모아 쓰기를 기다리다 앱이 꺼지면 방금 친 값이 폰에도 안 남는다
+  if (livePinsWait(true) === 0) flushLivePins();
+}
+globalThis.document?.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') onAppHidden(); });   // node 시험에는 document 가 없다
+globalThis.window?.addEventListener?.('pagehide', onAppHidden);   // 새로고침·탭 닫기는 visibilitychange 없이 올 때가 있다
 
 function flushLivePins() {
   clearTimeout(livePinsTimer);
@@ -3645,6 +3801,7 @@ function saveDrawingNotesQuiet() {
 
 // 저장은 한 번에 하나만: 저장 중에 닫기를 눌러도 같은 저장을 기다린다
 let savingNotes = null;
+let lastSaveVersion = -1;   // 마지막 저장이 시작될 때의 고친 횟수
 function saveDrawingNotesToServer(showAlert = true) {
   savingNotes ??= doSaveDrawingNotes(showAlert).finally(() => { savingNotes = null; });
   return savingNotes;
@@ -3711,9 +3868,11 @@ async function pdfToJpegs(base64) {
 async function doSaveDrawingNotes(showAlert) {
   const file = drawingState.currentFile;
   if (!file) return;
-  if (isClosedSite(drawingState.site)) { alert(CLOSED_SITE_TEXT); return; }
+  const site = drawingState.fileSite || drawingState.site;
+  if (isClosedSite(site)) { alert(CLOSED_SITE_TEXT); return; }
   const targetFile = drawingState.sourceFile || file;
   const ver = notesVersion;
+  lastSaveVersion = ver;
   const btn = $('pdfSaveNotes');
   if (btn) {
     btn.disabled = true;
@@ -3728,7 +3887,7 @@ async function doSaveDrawingNotes(showAlert) {
     const trimmed = typeof trimNotesForCellInfo === 'function' ? trimNotesForCellInfo(notesAtBuild) : { notes: notesAtBuild, dropped: 0 };
     // 계산 모듈(wasm) 없음: 자르지 않은 채 보관함에 넣는다 → 보내기 직전(beforeOutboxSend)이 다시 막아 보관함에 남고, 모듈이 뜨면 그때 잘라 보낸다
     const savedNotes = trimmed.unavailable ? notesAtBuild : trimmed.notes;
-    if (trimmed.dropped) alert(`지난 기록 ${trimmed.dropped}개가 칸 크기 때문에 빠졌습니다(초기치와 최근 기록은 남겼습니다).`);
+    if (trimmed.dropped) alert(`지난 기록 ${trimmed.dropped}개가 메모 크기 한도 때문에 빠졌습니다(초기치와 최근 기록은 남겼습니다).`);
     const uid = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
       : `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -3739,17 +3898,19 @@ async function doSaveDrawingNotes(showAlert) {
       label: `도면 메모 ${targetFile.name}`,
       payload: {
         fileId: targetFile.id,
-        site: drawingState.site,
+        site,
         fileName: targetFile.name,
         user: $('user')?.value || '',
         data: savedNotes,
       },
     }, true);
 
-    store.set(`pdf_notes_${targetFile.id}`, JSON.stringify(notesAtBuild));
+    // 저장하는 동안 또 고쳤으면 폰의 메모를 옛 판으로 덮지 않는다(같은 열쇠에 더 새 값이 이미 적혀 있다)
+    if (notesVersion === ver || targetFile.id !== file.id) store.set(`pdf_notes_${targetFile.id}`, JSON.stringify(notesAtBuild));
     syncPendingOutboxDrawings();
     if (notesVersion === ver) {
       drawingState.dirty = false;
+      store.remove(unsentKey(file.id));
       // 계측용(가상) 폰 보관분은 원본에 넘겼으니 치운다: 남겨 두면 다시 열 때 옛 오늘 값이 다른 폰이 고친 값을 덮고, 원본에서 지운 동그라미가 되살아난다
       if (file.templateOf) store.remove(`pdf_notes_${file.id}`);
     }
@@ -3811,6 +3972,7 @@ function onOutboxSent(item, res) {
   }
   if (!m.templateId) return;
   store.remove(`pdf_notes_${m.templateId}`);
+  store.remove(unsentKey(m.templateId));
   const cur = drawingState.currentFile;
   if (cur?.id !== m.templateId) return;
   drawingState.currentFile = res.file;
@@ -4025,6 +4187,9 @@ async function saveTypedPdfs() {
 
 function initDrawingModule() {
   requestPersistentStorage();
+  // 뷰어를 연 채 새로고침하면 history 에 뷰어 칸이 남는다(뒤로가기가 그 칸에 멈춰 뷰어가 안 닫힌다): 켤 때 치운다
+  try { if (history.state?.pdfViewer) history.replaceState(null, ''); } catch { /* history 를 못 쓰는 환경 */ }
+  recoverUnsentDrawings();
   renderPinLegend();
   $('pdfSaveTyped')?.addEventListener('click', saveTypedPdfs);
   $('drawingBackSites').addEventListener('click', loadDrawingTab);

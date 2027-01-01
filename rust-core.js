@@ -682,6 +682,30 @@
     return null;
   }
 
+  // 2027-01-02: 도면의 '오늘 잰 것' 세기(Rust progress.rs wasm_pins_today). { total, done, stale: [동그라미 자리 번호] }, wasm 이 없거나 실패하면 null
+  function rustPinsToday(pins, today) {
+    if (!hasFn('wasm_pins_today')) return null;
+    // 판단에 쓰는 칸만 보낸다(지난 기록까지 보내면 도면마다 수만 자다)
+    const strs = [JSON.stringify(Array.isArray(pins) ? pins.map((p) => ({ type: p?.type, text: p?.text, date: p?.date })) : []), str(today)];
+    const cap = strs[0].length + 64;   // 답은 동그라미마다 자리 번호 하나라 입력보다 길 수 없다
+    const out = wasm.wasm_alloc(cap * 2);
+    if (!out) return null;
+    try {
+      const n = callTexts(strs, (p, units) => wasm.wasm_pins_today(p, units, out, cap));
+      if (n < 0) return null;
+      const u16 = new Uint16Array(wasm.memory.buffer.slice(out, out + n * 2));   // out 은 홀수 주소일 수 있다 → 복사본으로 읽는다
+      let s = '';
+      for (let i = 0; i < u16.length; i += 8192) s += String.fromCharCode.apply(null, u16.subarray(i, i + 8192));
+      const res = JSON.parse(s);
+      return res && Array.isArray(res.stale) ? res : null;
+    } catch (err) {
+      console.warn('wasm_pins_today 실패', err);
+      return null;
+    } finally {
+      wasm.wasm_dealloc(out, cap * 2);
+    }
+  }
+
   // 2026-11-19: 긴 메모를 칸 한도에 맞출 때 뺄 지난 기록(Rust trim.rs). [[동그라미 번호, history 번호], ...] 또는 null(wasm 없음·메모 모양 아님)
   function rustTrimPlan(notesJson, maxLen) {
     if (!hasFn('wasm_trim_plan')) return null;
@@ -727,6 +751,7 @@
   const api = {
     gpsPick: rustGpsPick,
     mergeNotesPins: rustMergeNotesPins,
+    pinsToday: rustPinsToday,
     trimPlan: rustTrimPlan,
     resumePlan: rustResumePlan,
     schedFollowToday: rustSchedFollowToday,
